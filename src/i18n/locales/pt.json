@@ -153,6 +153,7 @@
       "aiUpscaleDetail": "Detalhe",
       "aiUpscaleFactorNote": "Four times needs the picture to be 4096 pixels or less on its long side; a larger one is upscaled two times.",
       "blueYellow": "Azul/Amarelo",
+      "capture": "Captura",
       "centre": "Centro",
       "chromaticAberration": "Aberração Cromática",
       "clarity": "Claridade",
@@ -2458,7 +2459,7 @@
         "appleRaw9": "Motor Apple RAW 9",
         "appleRaw9Desc": "Revela ficheiros RAW com o descodificador RAW 9 do Core Image da Apple, que faz o demosaicing e reduz o ruído num só passo no Neural Engine. Requer o macOS 27 ou posterior e uma câmara suportada; ficheiros não suportados usam automaticamente o descodificador integrado. Mais lento que o descodificador padrão. As miniaturas não são afetadas.",
         "applyPreprocessing": "Aplicar Pré-processamento em Não-RAWs",
-        "applyPreprocessingDesc": "Se ativado, a redução de ruído de cor base e a pré-nitidez acima também serão aplicadas a formatos padrão.",
+        "applyPreprocessingDesc": "Aplica também a redução de ruído base a JPEG, PNG e outros arquivos não RAW.",
         "baselineExposure": "Exposição base",
         "baselineExposureAmount": "Valor base",
         "baselineExposureAmountDesc": "Exposição adicionada aos arquivos RAW. O darktable usa +0,7 EV.",
@@ -2488,9 +2489,7 @@
           "skip_calib": "Ignorar Calibração"
         },
         "linearRaw": "Processamento Linear RAW",
-        "linearRawDesc": "Corrige tons de cor ou tonalidade rosa em alguns arquivos DNG. Controla como os dados LinearRAW já processados são interpretados.",
-        "sharpening": "Pré-nitidez Base",
-        "sharpeningDesc": "Aplica aprimoramento suave de detalhes no início do pipeline. Valor mais alto = Mais nitidez.",
+        "linearRawDesc": "Corrige tons de cor ou um tom rosado em alguns arquivos DNG.",
         "title": "Pré-processamento de Imagem",
         "tonemapperOptions": {
           "agx": "AgX",

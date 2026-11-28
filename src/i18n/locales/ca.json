@@ -153,6 +153,7 @@
       "aiUpscaleDetail": "Detall",
       "aiUpscaleFactorNote": "Four times needs the picture to be 4096 pixels or less on its long side; a larger one is upscaled two times.",
       "blueYellow": "Blau/Groc",
+      "capture": "Captura",
       "centre": "Centre",
       "chromaticAberration": "Aberració cromàtica",
       "clarity": "Claredat",
@@ -2458,7 +2459,7 @@
         "appleRaw9": "Motor Apple RAW 9",
         "appleRaw9Desc": "Revela els fitxers RAW amb el descodificador RAW 9 de Core Image d'Apple, que realitza el procés de demosaic i reducció de soroll en un sol pas al Neural Engine. Requereix macOS 27 o posterior i una càmera compatible; els fitxers no compatibles utilitzen automàticament el descodificador integrat. Més lent que el descodificador per defecte. Les miniatures no es veuen afectades.",
         "applyPreprocessing": "Aplicar preprocessament als No-RAW",
-        "applyPreprocessingDesc": "Si està activat, la reducció del soroll de color base i la pre-nitidesa esmentades abans també s'aplicaran als formats estàndard.",
+        "applyPreprocessingDesc": "També aplica la reducció de soroll base als fitxers JPEG, PNG i altres fitxers no RAW.",
         "baselineExposure": "Exposició base",
         "baselineExposureAmount": "Quantitat base",
         "baselineExposureAmountDesc": "Exposició afegida als fitxers RAW. darktable utilitza +0,7 EV.",
@@ -2488,9 +2489,7 @@
           "skip_calib": "Ometre calibratge"
         },
         "linearRaw": "Processament RAW lineal",
-        "linearRawDesc": "Soluciona desviacions de color o tints roses en alguns fitxers DNG. Controla com s'interpreten les dades LinearRAW que ja han estat processades.",
-        "sharpening": "Pre-enfocament base",
-        "sharpeningDesc": "Aplica una suau millora dels detalls a l'inici del processament. Valor més alt = Més enfocament.",
+        "linearRawDesc": "Corregeix desviacions de color o un tint rosa en alguns fitxers DNG.",
         "title": "Preprocessament d'imatges",
         "tonemapperOptions": {
           "agx": "AgX",

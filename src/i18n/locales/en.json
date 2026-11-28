@@ -153,6 +153,7 @@
       "aiUpscaleDetail": "Detail",
       "aiUpscaleFactorNote": "Four times needs the picture to be 4096 pixels or less on its long side; a larger one is upscaled two times.",
       "blueYellow": "Blue/Yellow",
+      "capture": "Capture",
       "centre": "Centré",
       "chromaticAberration": "Chromatic Aberration",
       "clarity": "Clarity",
@@ -2410,7 +2411,7 @@
         "appleRaw9": "Apple RAW 9 Engine",
         "appleRaw9Desc": "Develop RAW files with Apple's Core Image RAW 9 decoder, which demosaics and denoises in one step on the Neural Engine. Requires macOS 27 or later and a supported camera; unsupported files automatically use the built-in decoder. Slower than the default decoder. Thumbnails are not affected.",
         "applyPreprocessing": "Apply Preprocessing to Non-RAWs",
-        "applyPreprocessingDesc": "If enabled, the base color noise reduction and pre-sharpening above will also be applied to standard formats.",
+        "applyPreprocessingDesc": "Also applies the base noise reduction to JPEG, PNG and other non-RAW files.",
         "baselineExposure": "Baseline Exposure",
         "baselineExposureAmount": "Baseline Amount",
         "baselineExposureAmountDesc": "Exposure added to RAW files. darktable uses +0.7 EV.",
@@ -2440,9 +2441,7 @@
           "skip_calib": "Skip Calibrate"
         },
         "linearRaw": "Linear RAW Processing",
-        "linearRawDesc": "Fixes color casts or pink tint in some DNG files. Controls how already processed LinearRAW data is interpreted.",
-        "sharpening": "Base Pre-Sharpening",
-        "sharpeningDesc": "Applies gentle detail enhancement early in the pipeline. Higher value = More sharpening.",
+        "linearRawDesc": "Fixes color casts or a pink tint in some DNG files.",
         "title": "Image Preprocessing",
         "tonemapperOptions": {
           "agx": "AgX",

@@ -153,6 +153,7 @@
       "aiUpscaleDetail": "Szczegóły",
       "aiUpscaleFactorNote": "Four times needs the picture to be 4096 pixels or less on its long side; a larger one is upscaled two times.",
       "blueYellow": "Niebieski/Żółty",
+      "capture": "Przechwytywanie",
       "centre": "Środek",
       "chromaticAberration": "Aberracja chromatyczna",
       "clarity": "Przejrzystość",
@@ -2507,7 +2508,7 @@
         "appleRaw9": "Silnik Apple RAW 9",
         "appleRaw9Desc": "Wywołuj pliki RAW za pomocą dekodera RAW 9 w Core Image od Apple, który przeprowadza demozaikowanie i odszumianie w jednym kroku w silniku Neural Engine. Wymaga systemu macOS 27 lub nowszego oraz obsługiwanego aparatu; nieobsługiwane pliki automatycznie korzystają z wbudowanego dekodera. Wolniejszy niż domyślny dekoder. Nie wpływa na miniatury.",
         "applyPreprocessing": "Zastosuj wstępne przetwarzanie do formatów innych niż RAW",
-        "applyPreprocessingDesc": "Jeśli włączone, redukcja szumu kolorów i wstępne wyostrzanie powyżej zostaną również zastosowane do standardowych formatów.",
+        "applyPreprocessingDesc": "Stosuje też bazową redukcję szumu do plików JPEG, PNG i innych niż RAW.",
         "baselineExposure": "Ekspozycja bazowa",
         "baselineExposureAmount": "Wartość bazowa",
         "baselineExposureAmountDesc": "Ekspozycja dodawana do plików RAW. darktable używa +0,7 EV.",
@@ -2537,9 +2538,7 @@
           "skip_calib": "Pomiń kalibrację"
         },
         "linearRaw": "Liniowe przetwarzanie RAW",
-        "linearRawDesc": "Koryguje zabarwienia koloru i różowy tint w niektórych plikach DNG. Zarządza sposobem interpretowania wstępnie przetworzonych danych liniowych.",
-        "sharpening": "Bazowe wyostrzanie wstępne",
-        "sharpeningDesc": "Stosuje łagodne uwydatnienie detali na początku procesu. Wyższa wartość = Silniejsze wyostrzanie.",
+        "linearRawDesc": "Koryguje zabarwienia koloru lub różowy tint w niektórych plikach DNG.",
         "title": "Wstępne przetwarzanie obrazu",
         "tonemapperOptions": {
           "agx": "AgX",

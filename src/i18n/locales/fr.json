@@ -153,6 +153,7 @@
       "aiUpscaleDetail": "Détail",
       "aiUpscaleFactorNote": "Four times needs the picture to be 4096 pixels or less on its long side; a larger one is upscaled two times.",
       "blueYellow": "Bleu/Jaune",
+      "capture": "Capture",
       "centre": "Centre",
       "chromaticAberration": "Aberration chromatique",
       "clarity": "Clarté",
@@ -2459,7 +2460,7 @@
         "appleRaw9": "Moteur Apple RAW 9",
         "appleRaw9Desc": "Développe les fichiers RAW avec le décodeur RAW 9 de Core Image d'Apple, qui effectue le dématriçage et la réduction de bruit en une seule étape sur le Neural Engine. Nécessite macOS 27 ou ultérieur et un appareil photo pris en charge ; les fichiers non pris en charge utilisent automatiquement le décodeur intégré. Plus lent que le décodeur par défaut. Les miniatures ne sont pas affectées.",
         "applyPreprocessing": "Appliquer le prétraitement aux Non-RAW",
-        "applyPreprocessingDesc": "Si activé, la réduction du bruit colorimétrique de base et la pré-accentuation ci-dessus seront également appliquées aux formats standard.",
+        "applyPreprocessingDesc": "Applique aussi la réduction du bruit de base aux fichiers JPEG, PNG et autres fichiers non RAW.",
         "baselineExposure": "Exposition de base",
         "baselineExposureAmount": "Valeur de base",
         "baselineExposureAmountDesc": "Exposition ajoutée aux fichiers RAW. darktable utilise +0,7 IL.",
@@ -2489,9 +2490,7 @@
           "skip_calib": "Ignorer le calibrage"
         },
         "linearRaw": "Traitement RAW linéaire",
-        "linearRawDesc": "Corrige les dominantes de couleur ou les teintes roses dans certains fichiers DNG. Contrôle la manière dont les données LinearRAW déjà traitées sont interprétées.",
-        "sharpening": "Pré-accentuation de base",
-        "sharpeningDesc": "Applique une légère amélioration des détails tôt dans le traitement. Valeur plus élevée = Accentuation plus forte.",
+        "linearRawDesc": "Corrige les dominantes de couleur ou une teinte rose dans certains fichiers DNG.",
         "title": "Prétraitement de l'image",
         "tonemapperOptions": {
           "agx": "AgX",

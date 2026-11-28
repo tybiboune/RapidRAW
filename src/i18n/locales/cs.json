@@ -153,6 +153,7 @@
       "aiUpscaleDetail": "Detail",
       "aiUpscaleFactorNote": "Four times needs the picture to be 4096 pixels or less on its long side; a larger one is upscaled two times.",
       "blueYellow": "Modrá/Žlutá",
+      "capture": "Zachycení",
       "centre": "Střed",
       "chromaticAberration": "Chromatická aberace",
       "clarity": "Zřetelnost",
@@ -2507,7 +2508,7 @@
         "appleRaw9": "Apple RAW 9 Engine",
         "appleRaw9Desc": "Vyvolat soubory RAW pomocí dekodéru Apple Core Image RAW 9, který demosaikuje a odšumí v jednom kroku na Neural Engine. Vyžaduje macOS 27 nebo novější a podporovaný fotoaparát; nepodporované soubory automaticky použijí vestavěný dekodér. Pomalejší než výchozí dekodér. Miniatur se netýká.",
         "applyPreprocessing": "Použít předběžné zpracování na jiné než RAW",
-        "applyPreprocessingDesc": "Je-li povoleno, výše uvedené snížení základního barevného šumu a předostření se použije také na standardní formáty.",
+        "applyPreprocessingDesc": "Použije základní redukci šumu také na JPEG, PNG a další soubory jiné než RAW.",
         "baselineExposure": "Základní expozice",
         "baselineExposureAmount": "Velikost základu",
         "baselineExposureAmountDesc": "Expozice přidaná k souborům RAW. darktable používá +0,7 EV.",
@@ -2537,9 +2538,7 @@
           "skip_calib": "Přeskočit kalibraci"
         },
         "linearRaw": "Lineární zpracování RAW",
-        "linearRawDesc": "Opravuje barevné nádechy nebo růžový odstín v některých souborech DNG. Řídí, jak se interpretují již zpracovaná data LinearRAW.",
-        "sharpening": "Předostření základny",
-        "sharpeningDesc": "Aplikuje jemné zvýraznění detailů na začátku procesu. Vyšší hodnota = silnější doostření.",
+        "linearRawDesc": "Opravuje barevné nádechy nebo růžový odstín v některých souborech DNG.",
         "title": "Předzpracování obrazu",
         "tonemapperOptions": {
           "agx": "AgX",

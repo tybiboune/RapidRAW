@@ -143,8 +143,11 @@ pub(crate) fn apply_content_steps<'a>(
 ) -> Result<Cow<'a, DynamicImage>> {
     let source_path = crate::library::sidecars::parse_virtual_path(path).0;
     let is_raw = is_raw_file(source_path.to_string_lossy().as_ref());
+    // capture sharpening restores what the lens and the demosaic softened; it only acts on the picture at
+    // the size it was decoded at, so it goes before anything is laid on it
+    let sharpened = crate::adjustments::capture_sharpening::apply(image, path, adjustments);
     let converted = crate::adjustments::negative_conversion::apply_negative_conversion(
-        image,
+        sharpened,
         is_raw,
         adjustments,
     );
@@ -195,7 +198,6 @@ pub fn load_base_image_from_bytes(
         .raw_preprocessing_color_nr
         .unwrap_or(0.5)
         .clamp(0.0, 1.0);
-    let sharpening_amount = settings.raw_preprocessing_sharpening.unwrap_or(0.35);
     let apply_to_non_raws = settings.apply_preprocessing_to_non_raws.unwrap_or(false);
     let remove_hot_pixels = settings.remove_hot_pixels.unwrap_or(true);
 
@@ -250,17 +252,23 @@ pub fn load_base_image_from_bytes(
                 highlight_compression,
                 dng_linear_mode,
                 color_nr_amount,
-                sharpening_amount,
                 remove_hot_pixels,
                 dng_cancel_token,
             )
         }) {
-            Ok(Ok(image)) => {
+            Ok(Ok((image, capture))) => {
                 log::info!(
                     "Developing '{}' from its DxO denoised DNG",
                     path_for_ext_check
                 );
                 record_embedded_preview(false);
+                if !use_fast_raw_dev {
+                    crate::adjustments::capture_sharpening::remember(
+                        path_for_ext_check,
+                        image.dimensions(),
+                        capture,
+                    );
+                }
                 return Ok(image);
             }
             _ => log::warn!(
@@ -280,13 +288,19 @@ pub fn load_base_image_from_bytes(
                 highlight_compression,
                 linear_mode,
                 color_nr_amount,
-                sharpening_amount,
                 remove_hot_pixels,
                 cancel_token,
             )
         }) {
-            Ok(Ok(image)) => {
+            Ok(Ok((image, capture))) => {
                 record_embedded_preview(false);
+                if !use_fast_raw_dev {
+                    crate::adjustments::capture_sharpening::remember(
+                        path_for_ext_check,
+                        image.dimensions(),
+                        capture,
+                    );
+                }
                 Ok(image)
             }
             Ok(Err(e)) => {
@@ -304,12 +318,18 @@ pub fn load_base_image_from_bytes(
                         highlight_compression,
                         he_linear_mode,
                         color_nr_amount,
-                        sharpening_amount,
                         remove_hot_pixels,
                         he_cancel_token,
                     ) {
-                        Ok(image) => {
+                        Ok((image, capture)) => {
                             record_embedded_preview(false);
+                            if !use_fast_raw_dev {
+                                crate::adjustments::capture_sharpening::remember(
+                                    path_for_ext_check,
+                                    image.dimensions(),
+                                    capture,
+                                );
+                            }
                             return Ok(image);
                         }
                         Err(e) => log::warn!(
@@ -342,7 +362,7 @@ pub fn load_base_image_from_bytes(
             crate::decode::as_shot::record_source_peak(path_for_ext_check, peak);
         }
         Ok(if apply_to_non_raws && !use_fast_raw_dev {
-            crate::decode::develop::enhance(image, color_nr_amount, sharpening_amount)
+            crate::decode::develop::enhance(image, color_nr_amount)
         } else {
             image
         })
@@ -357,10 +377,9 @@ fn develop_he_nef_via_dng(
     highlight_compression: f32,
     linear_mode: String,
     color_nr_amount: f32,
-    sharpening_amount: f32,
     remove_hot_pixels: bool,
     cancel_token: Option<(Arc<AtomicUsize>, usize)>,
-) -> Result<DynamicImage> {
+) -> Result<(DynamicImage, crate::adjustments::capture_sharpening::Capture)> {
     let source = parse_virtual_path(path).0;
     let source = source.to_string_lossy();
     let dng_path = crate::decode::dng_converter::dng_for_he_nef(configured_converter, &source)?;
@@ -373,7 +392,6 @@ fn develop_he_nef_via_dng(
             highlight_compression,
             linear_mode,
             color_nr_amount,
-            sharpening_amount,
             remove_hot_pixels,
             cancel_token,
         )

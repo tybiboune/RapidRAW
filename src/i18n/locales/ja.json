@@ -153,6 +153,7 @@
       "aiUpscaleDetail": "ディテール",
       "aiUpscaleFactorNote": "Four times needs the picture to be 4096 pixels or less on its long side; a larger one is upscaled two times.",
       "blueYellow": "ブルー/イエロー",
+      "capture": "キャプチャー",
       "centre": "中央",
       "chromaticAberration": "色収差",
       "clarity": "明瞭度",
@@ -2408,7 +2409,7 @@
         "appleRaw9": "Apple RAW 9 エンジン",
         "appleRaw9Desc": "AppleのCore Image RAW 9デコーダを使用してRAWファイルを現像します。これはNeural Engine上でデモザイク処理とノイズ低減を1ステップで行います。macOS 27以降および対応カメラが必要です。未対応のファイルは自動的に内蔵デコーダを使用します。デフォルトのデコーダより低速です。サムネイルには影響しません。",
         "applyPreprocessing": "RAW以外の画像にも事前処理を適用",
-        "applyPreprocessingDesc": "有効にすると、上記のカラーノイズ低減と事前シャープ処理が標準フォーマットの画像にも適用されます。",
+        "applyPreprocessingDesc": "ベースのノイズ低減を JPEG、PNG など RAW 以外のファイルにも適用します。",
         "baselineExposure": "ベース露出",
         "baselineExposureAmount": "ベース量",
         "baselineExposureAmountDesc": "RAWファイルに加える露出量です。darktableは+0.7 EVを使用します。",
@@ -2438,9 +2439,7 @@
           "skip_calib": "キャリブレーションをスキップ"
         },
         "linearRaw": "Linear RAW 処理",
-        "linearRawDesc": "一部のDNGファイルで発生する色かぶりやピンク色のノイズを修正します。処理済みのLinearRAWデータの解釈方法を設定します。",
-        "sharpening": "事前シャープ処理 (基本)",
-        "sharpeningDesc": "パイプラインの初期段階で控えめなディテール強調を行います。値が大きいほどシャープになります。",
+        "linearRawDesc": "一部のDNGファイルで発生する色かぶりやピンク色の色味を修正します。",
         "title": "画像の事前処理",
         "tonemapperOptions": {
           "agx": "AgX",

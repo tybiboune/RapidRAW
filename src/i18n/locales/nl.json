@@ -153,6 +153,7 @@
       "aiUpscaleDetail": "Detail",
       "aiUpscaleFactorNote": "Four times needs the picture to be 4096 pixels or less on its long side; a larger one is upscaled two times.",
       "blueYellow": "Blauw/Geel",
+      "capture": "Opname",
       "centre": "Centrum",
       "chromaticAberration": "Chromatische aberratie",
       "clarity": "Lokaal contrast",
@@ -2409,7 +2410,7 @@
         "appleRaw9": "Apple RAW 9-engine",
         "appleRaw9Desc": "RAW-bestanden ontwikkelen met Apple's Core Image RAW 9-decoder, die demosaïcering en ruisonderdrukking in één stap uitvoert op de Neural Engine. Vereist macOS 27 of hoger en een ondersteunde camera; niet-ondersteunde bestanden gebruiken automatisch de ingebouwde decoder. Langzamer dan de standaarddecoder. Miniaturen worden niet beïnvloed.",
         "applyPreprocessing": "Voorverwerking toepassen op niet-RAW-bestanden",
-        "applyPreprocessingDesc": "Als ingeschakeld, wordt de basiskleurruisonderdrukking en voorverscherping hierboven ook toegepast op standaardformaten.",
+        "applyPreprocessingDesc": "Past de basisruisonderdrukking ook toe op JPEG, PNG en andere niet-RAW-bestanden.",
         "baselineExposure": "Basisbelichting",
         "baselineExposureAmount": "Basiswaarde",
         "baselineExposureAmountDesc": "Belichting die aan RAW-bestanden wordt toegevoegd. darktable gebruikt +0,7 EV.",
@@ -2439,9 +2440,7 @@
           "skip_calib": "Kalibratie overslaan"
         },
         "linearRaw": "Lineaire RAW-verwerking",
-        "linearRawDesc": "Verhelpt kleurcasts of roze tint in sommige DNG-bestanden. Bepaalt hoe al verwerkte LinearRAW-gegevens worden geïnterpreteerd.",
-        "sharpening": "Basis voorverscherping",
-        "sharpeningDesc": "Past zachte detailverbetering vroeg in de pijplijn toe. Hogere waarde = Meer verscherping.",
+        "linearRawDesc": "Verhelpt kleurzwemen of een roze tint in sommige DNG-bestanden.",
         "title": "Afbeeldingsvoorverwerking",
         "tonemapperOptions": {
           "agx": "AgX",

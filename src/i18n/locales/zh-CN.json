@@ -153,6 +153,7 @@
       "aiUpscaleDetail": "细节",
       "aiUpscaleFactorNote": "Four times needs the picture to be 4096 pixels or less on its long side; a larger one is upscaled two times.",
       "blueYellow": "蓝/黄",
+      "capture": "捕获",
       "centre": "居中",
       "chromaticAberration": "色差",
       "clarity": "清晰度",
@@ -2408,7 +2409,7 @@
         "appleRaw9": "Apple RAW 9 引擎",
         "appleRaw9Desc": "使用 Apple 的 Core Image RAW 9 解码器冲洗 RAW 文件。它在神经网络引擎 (Neural Engine) 上一步完成去马赛克和降噪。需要 macOS 27 或更高版本以及支持的相机；不支持的文件将自动使用内置解码器。比默认解码器慢。缩略图不受影响。",
         "applyPreprocessing": "对非 RAW 图像应用预处理",
-        "applyPreprocessingDesc": "如果启用，上述基础颜色降噪和预锐化也将应用于标准格式。",
+        "applyPreprocessingDesc": "同时将基础降噪应用于 JPEG、PNG 及其他非 RAW 文件。",
         "baselineExposure": "基础曝光",
         "baselineExposureAmount": "基础量",
         "baselineExposureAmountDesc": "添加到 RAW 文件的曝光量。darktable 使用 +0.7 EV。",
@@ -2438,9 +2439,7 @@
           "skip_calib": "跳过校准"
         },
         "linearRaw": "线性 RAW 处理",
-        "linearRawDesc": "修复某些 DNG 文件中的色偏或粉色色调。控制如何处理已处理的 LinearRAW 数据。",
-        "sharpening": "基础预锐化",
-        "sharpeningDesc": "在管线早期应用柔和的细节增强。值越高 = 锐化越强。",
+        "linearRawDesc": "修复某些 DNG 文件中的色偏或粉色色调。",
         "title": "图像预处理",
         "tonemapperOptions": {
           "agx": "AgX",

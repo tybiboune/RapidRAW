@@ -153,6 +153,7 @@
       "aiUpscaleDetail": "Деталізація",
       "aiUpscaleFactorNote": "Four times needs the picture to be 4096 pixels or less on its long side; a larger one is upscaled two times.",
       "blueYellow": "Синій/жовтий",
+      "capture": "Захоплення",
       "centre": "Центр",
       "chromaticAberration": "Хроматична аберація",
       "clarity": "Чіткість",
@@ -2507,7 +2508,7 @@
         "appleRaw9": "Рушій Apple RAW 9",
         "appleRaw9Desc": "Проявляти RAW-файли декодером Apple Core Image RAW 9, який виконує демозаїкування та зменшення шуму за один крок на Neural Engine. Потрібні macOS 27 або новіша й підтримувана камера; для непідтримуваних файлів автоматично використовується вбудований декодер. Повільніший за стандартний декодер. На мініатюри не впливає.",
         "applyPreprocessing": "Застосовувати попередню обробку до не-RAW",
-        "applyPreprocessingDesc": "Якщо увімкнено, наведені вище базове зменшення колірного шуму й попереднє підвищення різкості застосовуватимуться також до стандартних форматів.",
+        "applyPreprocessingDesc": "Також застосовує базове зменшення шуму до JPEG, PNG та інших файлів, крім RAW.",
         "baselineExposure": "Базова експозиція",
         "baselineExposureAmount": "Базова величина",
         "baselineExposureAmountDesc": "Експозиція, що додається до RAW-файлів. darktable використовує +0,7 EV.",
@@ -2537,9 +2538,7 @@
           "skip_calib": "Пропустити калібрування"
         },
         "linearRaw": "Обробка Linear RAW",
-        "linearRawDesc": "Виправляє колірні відтінки або рожевий відтінок у деяких файлах DNG. Визначає, як інтерпретуються вже оброблені дані LinearRAW.",
-        "sharpening": "Базове попереднє підвищення різкості",
-        "sharpeningDesc": "Застосовує м'яке підсилення деталей на ранньому етапі конвеєра. Більше значення = більша різкість.",
+        "linearRawDesc": "Виправляє колірні відтінки або рожевий відтінок у деяких файлах DNG.",
         "title": "Попередня обробка зображень",
         "tonemapperOptions": {
           "agx": "AgX",
