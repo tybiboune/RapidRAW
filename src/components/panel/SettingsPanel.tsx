@@ -800,6 +800,7 @@ export default function SettingsPanel({
     thumbnailWorkerThreads: appSettings?.thumbnailWorkerThreads ?? 4,
     imageCacheSize: appSettings?.imageCacheSize ?? 5,
     rawPreprocessingColorNr: appSettings?.rawPreprocessingColorNr ?? 0.5,
+    captureSharpening: appSettings?.captureSharpening ?? 100,
     applyPreprocessingToNonRaws: appSettings?.applyPreprocessingToNonRaws ?? false,
     useAppleRaw9: appSettings?.useAppleRaw9 ?? false,
     removeHotPixels: appSettings?.removeHotPixels ?? true,
@@ -939,6 +940,7 @@ export default function SettingsPanel({
       thumbnailWorkerThreads: appSettings?.thumbnailWorkerThreads ?? 4,
       imageCacheSize: appSettings?.imageCacheSize ?? 5,
       rawPreprocessingColorNr: appSettings?.rawPreprocessingColorNr ?? 0.5,
+      captureSharpening: appSettings?.captureSharpening ?? 100,
       applyPreprocessingToNonRaws: appSettings?.applyPreprocessingToNonRaws ?? false,
       useAppleRaw9: appSettings?.useAppleRaw9 ?? false,
       removeHotPixels: appSettings?.removeHotPixels ?? true,
@@ -965,6 +967,7 @@ export default function SettingsPanel({
       if (
         key === 'rawHighlightCompression' ||
         key === 'rawPreprocessingColorNr' ||
+        key === 'captureSharpening' ||
         key === 'applyPreprocessingToNonRaws' ||
         key === 'useAppleRaw9' ||
         key === 'removeHotPixels'
@@ -2465,6 +2468,24 @@ export default function SettingsPanel({
                           defaultValue={0.5}
                           onChange={(e: any) =>
                             handleProcessingSettingChange('rawPreprocessingColorNr', parseFloat(e.target.value))
+                          }
+                          fillOrigin="min"
+                        />
+                      </SettingItem>
+
+                      <SettingItem
+                        label={t('settings.processing.preprocessing.captureSharpening')}
+                        description={t('settings.processing.preprocessing.captureSharpeningDesc')}
+                      >
+                        <Slider
+                          label={t('settings.tagging.amount')}
+                          min={0}
+                          max={100}
+                          step={1}
+                          value={processingSettings.captureSharpening}
+                          defaultValue={100}
+                          onChange={(e: any) =>
+                            handleProcessingSettingChange('captureSharpening', Number(e.target.value))
                           }
                           fillOrigin="min"
                         />

@@ -138,6 +138,7 @@ export interface AppSettings {
   displayEditIcon?: boolean;
   linearRawMode?: string;
   removeHotPixels?: boolean;
+  captureSharpening?: number;
   enableXmpSync?: boolean;
   createXmpIfMissing?: boolean;
   isWaveformVisible?: boolean;
