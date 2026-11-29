@@ -2531,15 +2531,7 @@
         "highlightRecovery": "Obnova světel RAW",
         "highlightRecoveryDesc": "Řídí, kolik detailů se obnoví z přepálených světel v souborech RAW. Vyšší hodnoty obnoví více detailů, ale mohou způsobit fialové artefakty.",
         "hotPixels": "Odstranění horkých pixelů",
-        "hotPixelsDesc": "Při dekódování RAW souborů automaticky opraví horké, zaseknuté a mrtvé pixely snímače. Nahrazují se jen osamocené pixely, takže hvězdy a drobné odlesky zůstanou zachovány.",
-        "linearOptions": {
-          "auto": "Auto",
-          "gamma": "Aplikujte gamma",
-          "gamma_skip_calib": "Použít Gamma & přeskočit kalibraci",
-          "skip_calib": "Přeskočit kalibraci"
-        },
-        "linearRaw": "Lineární zpracování RAW",
-        "linearRawDesc": "Opravuje barevné nádechy nebo růžový odstín v některých souborech DNG.",
+        "hotPixelsDesc": "Opraví horké, zaseknuté a mrtvé pixely snímače v souborech RAW. Nahrazují se jen osamocené pixely, takže hvězdy zůstanou.",
         "title": "Předzpracování obrazu",
         "tonemapperOptions": {
           "agx": "AgX",

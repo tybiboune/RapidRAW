@@ -136,7 +136,6 @@ export interface AppSettings {
   adjustmentLayout?: AdjustmentLayout;
   enableFolderImageCounts?: boolean;
   displayEditIcon?: boolean;
-  linearRawMode?: string;
   removeHotPixels?: boolean;
   captureSharpening?: number;
   enableXmpSync?: boolean;

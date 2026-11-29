@@ -60,7 +60,9 @@ fn snapshot_images(dir: &Path) -> HashMap<PathBuf, Fingerprint> {
 fn dng_size(path: &Path) -> Option<(usize, usize)> {
     let source = RawSource::new(path).ok()?;
     let decoder = rawler::get_decoder(&source).ok()?;
-    let ifd = decoder.ifd(WellKnownIFD::Raw).ok()??;
+    let ifd = decoder
+        .ifd(&source, &RawDecodeParams::default(), WellKnownIFD::Raw)
+        .ok()??;
     Some(match ifd.get_entry(DngTag::DefaultCropSize) {
         Some(size) => (size.force_usize(0), size.force_usize(1)),
         None => (

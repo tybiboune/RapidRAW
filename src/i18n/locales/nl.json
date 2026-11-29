@@ -2433,15 +2433,7 @@
         "highlightRecovery": "RAW-hooglichtenherstel",
         "highlightRecoveryDesc": "Bepaalt hoeveel detail wordt hersteld van uitgeknipte hooglichten in RAW-bestanden. Hogere waarden herstellen meer detail maar kunnen paarse artefacten introduceren.",
         "hotPixels": "Hete pixels verwijderen",
-        "hotPixelsDesc": "Herstelt automatisch hete, vastzittende en dode sensorpixels bij het decoderen van RAW-bestanden. Alleen losse, geïsoleerde pixels worden vervangen, zodat sterren en kleine lichtpuntjes behouden blijven.",
-        "linearOptions": {
-          "auto": "Automatisch",
-          "gamma": "Gamma toepassen",
-          "gamma_skip_calib": "Gamma toepassen & kalibratie overslaan",
-          "skip_calib": "Kalibratie overslaan"
-        },
-        "linearRaw": "Lineaire RAW-verwerking",
-        "linearRawDesc": "Verhelpt kleurzwemen of een roze tint in sommige DNG-bestanden.",
+        "hotPixelsDesc": "Herstelt hete, vastzittende en dode sensorpixels in RAW-bestanden. Alleen geïsoleerde pixels worden vervangen, zodat sterren behouden blijven.",
         "title": "Afbeeldingsvoorverwerking",
         "tonemapperOptions": {
           "agx": "AgX",

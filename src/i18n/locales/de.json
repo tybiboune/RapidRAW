@@ -2433,15 +2433,7 @@
         "highlightRecovery": "RAW-Lichterwiederherstellung",
         "highlightRecoveryDesc": "Steuert, wie viele Details aus beschnittenen Lichtern wiederhergestellt werden. Höhere Werte stellen mehr her, können aber rosa Artefakte einführen.",
         "hotPixels": "Hotpixel-Entfernung",
-        "hotPixelsDesc": "Repariert beim Dekodieren von RAW-Dateien automatisch heiße, hängende und tote Sensorpixel. Nur einzelne, isolierte Pixel werden ersetzt, Sterne und feine Lichter bleiben erhalten.",
-        "linearOptions": {
-          "auto": "Auto",
-          "gamma": "Gamma anwenden",
-          "gamma_skip_calib": "Gamma anwenden & Kalibrierung überspringen",
-          "skip_calib": "Kalibrierung überspringen"
-        },
-        "linearRaw": "Lineare RAW-Verarbeitung",
-        "linearRawDesc": "Behebt Farbstiche oder einen Rosastich in einigen DNG-Dateien.",
+        "hotPixelsDesc": "Repariert heiße, hängende und tote Sensorpixel in RAW-Dateien. Nur isolierte Pixel werden ersetzt, Sterne bleiben erhalten.",
         "title": "Bildvorverarbeitung",
         "tonemapperOptions": {
           "agx": "AgX",

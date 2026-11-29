@@ -595,7 +595,6 @@ impl DecodeFingerprint {
             .raw_highlight_compression
             .map(f32::to_bits)
             .hash(&mut hasher);
-        settings.linear_raw_mode.hash(&mut hasher);
         settings
             .raw_preprocessing_color_nr
             .map(f32::to_bits)
