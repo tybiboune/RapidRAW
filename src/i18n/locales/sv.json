@@ -1968,7 +1968,7 @@
       "notAssigned": "Inte tilldelad",
       "optimization": "Optimering för inmatningsenhet",
       "optimizationDesc": "Välj den inmatningsenhet du främst använder för att panorera och zooma bildytan.",
-      "pressKey": "Tryck på en tangent... (Esc för att rensa)",
+      "pressKey": "Tryck på en tangent... (Esc för att avbryta)",
       "resetDefaults": "Återställ allt till standardvärden",
       "speed": "Hastighet",
       "speedEdit": {

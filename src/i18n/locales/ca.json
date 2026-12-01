@@ -2043,7 +2043,7 @@
       "notAssigned": "No assignat",
       "optimization": "Optimització del dispositiu d'entrada",
       "optimizationDesc": "Trieu el dispositiu d'entrada principal que utilitzeu per desplaçar-vos i fer zoom al llenç.",
-      "pressKey": "Premeu una tecla... (Esc per esborrar)",
+      "pressKey": "Premeu una tecla... (Esc per cancel·lar)",
       "resetDefaults": "Restablir-ho tot als valors per defecte",
       "speed": "Velocitat",
       "speedEdit": {

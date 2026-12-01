@@ -2090,7 +2090,7 @@
       "notAssigned": "Nezařazeno",
       "optimization": "Optimalizace vstupního zařízení",
       "optimizationDesc": "Vyberte primární vstupní zařízení, které používáte k posouvání a přibližování plátna.",
-      "pressKey": "Stiskněte klávesu... (Esc pro vymazání)",
+      "pressKey": "Stiskněte klávesu... (Esc pro zrušení)",
       "resetDefaults": "Obnovit vše na výchozí",
       "speed": "Rychlost",
       "speedEdit": {

@@ -1996,7 +1996,7 @@
       "notAssigned": "Nicht zugewiesen",
       "optimization": "Eingabegeräte-Optimierung",
       "optimizationDesc": "Wählen Sie das primäre Eingabegerät zum Schwenken und Zoomen.",
-      "pressKey": "Taste drücken... (Esc zum Löschen)",
+      "pressKey": "Taste drücken... (Esc zum Abbrechen)",
       "resetDefaults": "Alles auf Standard zurücksetzen",
       "speed": "Geschwindigkeit",
       "speedEdit": {

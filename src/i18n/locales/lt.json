@@ -2130,7 +2130,7 @@
       "notAssigned": "Nepriskirta",
       "optimization": "Įvesties įrenginio optimizavimas",
       "optimizationDesc": "Pasirinkite pagrindinį įvesties įrenginį, kurį naudojate drobei stumdyti ir masteliui keisti.",
-      "pressKey": "Paspauskite klavišą... (Esc išvalyti)",
+      "pressKey": "Paspauskite klavišą... (Esc atšaukti)",
       "resetDefaults": "Atstatyti viską į numatytuosius",
       "speed": "Greitis",
       "speedEdit": {
