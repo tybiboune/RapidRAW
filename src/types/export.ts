@@ -24,6 +24,7 @@ export const FILENAME_VARIABLES: Array<string> = [
   '{original_filename}',
   '{original_filename_number}',
   '{sequence}',
+  '{sequence:4}',
   '{YYYY}',
   '{MM}',
   '{DD}',
@@ -33,9 +34,10 @@ export const FILENAME_VARIABLES: Array<string> = [
 ];
 
 const UNIQUE_FILENAME_VARIABLES: Array<string> = ['{original_filename}', '{original_filename_number}', '{sequence}'];
+const PADDED_SEQUENCE = /\{sequence:\d{1,2}\}/;
 
 export const isUniqueFilenameTemplate = (template: string): boolean =>
-  UNIQUE_FILENAME_VARIABLES.some((variable) => template.includes(variable));
+  UNIQUE_FILENAME_VARIABLES.some((variable) => template.includes(variable)) || PADDED_SEQUENCE.test(template);
 
 export type TiffBitDepth = 8 | 16;
 
