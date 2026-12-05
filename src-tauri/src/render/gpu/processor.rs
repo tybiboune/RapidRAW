@@ -55,6 +55,33 @@ pub struct RenderRequest<'a> {
     pub motion_blur: crate::effects::motion_blur::MotionBlurs,
 }
 
+/// Maps a buffer the GPU has written and hands its bytes to `consume`.
+pub(crate) fn read_buffer<T>(
+    context: &GpuContext,
+    buffer: &wgpu::Buffer,
+    consume: impl FnOnce(&[u8]) -> T,
+) -> Result<T, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
+    context
+        .device
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(10)),
+        })
+        .map_err(|e| e.to_string())?;
+    rx.recv()
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    let data = consume(&buffer.slice(..).get_mapped_range());
+    buffer.unmap();
+    Ok(data)
+}
+
 fn read_texture_data_roi(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -198,6 +225,8 @@ pub struct GpuProcessor {
     adjustments_buffer: wgpu::Buffer,
     mask_cache: std::sync::Mutex<Option<MaskCache>>,
     motion_cache: std::sync::Mutex<Vec<(u64, Arc<MotionBlurred>)>>,
+    denoise_cache: std::sync::Mutex<Vec<(u64, Arc<GpuImageEntry>)>>,
+    noise_profiles: std::sync::Mutex<Vec<(u64, Arc<crate::effects::denoise::NoiseProfile>)>>,
     motion_grain: std::sync::Mutex<Vec<(u64, f32)>>,
     lut_cache: std::sync::Mutex<Option<LutCache>>,
     ping_pong_view: wgpu::TextureView,
@@ -455,6 +484,8 @@ impl GpuProcessor {
             adjustments_buffer,
             mask_cache: std::sync::Mutex::new(None),
             motion_cache: std::sync::Mutex::new(Vec::new()),
+            denoise_cache: std::sync::Mutex::new(Vec::new()),
+            noise_profiles: std::sync::Mutex::new(Vec::new()),
             motion_grain: std::sync::Mutex::new(Vec::new()),
             lut_cache: std::sync::Mutex::new(None),
             ping_pong_view,
@@ -1011,6 +1042,93 @@ impl GpuProcessor {
             });
         }
         view
+    }
+
+    /// How noisy this picture is, measured once per decoded image and kept with the last few.
+    fn noise_profile(
+        &self,
+        input: &GpuImageEntry,
+    ) -> Result<Arc<crate::effects::denoise::NoiseProfile>, String> {
+        let key = input.id;
+        let mut profiles = self
+            .noise_profiles
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some((_, profile)) = profiles.iter().find(|(k, _)| *k == key) {
+            return Ok(Arc::clone(profile));
+        }
+        let profile = Arc::new(crate::effects::denoise::estimate(
+            &self.context,
+            &input.texture_view,
+            (input.width, input.height),
+            input.is_raw == 1,
+        )?);
+        if profiles.len() >= GPU_IMAGE_CACHE_ENTRIES {
+            profiles.remove(0);
+        }
+        profiles.push((key, Arc::clone(&profile)));
+        Ok(profile)
+    }
+
+    /// The picture with its noise reduced (the luminance and colour noise reduction sliders, global and in
+    /// masks), as a pass of its own before anything else is laid on it; None when there is nothing to do.
+    pub fn denoised(
+        &self,
+        input: &GpuImageEntry,
+        request: &RenderRequest,
+        mask_view: &wgpu::TextureView,
+    ) -> Result<Option<Arc<GpuImageEntry>>, String> {
+        let layers =
+            (request.mask_bitmaps.len() as u32).min(mask_view.texture().depth_or_array_layers());
+        let Some(denoise) = crate::effects::denoise::Denoise::new(&request.adjustments, layers)
+        else {
+            return Ok(None);
+        };
+        let mask_key = match denoise.masked() {
+            true => request.mask_cache_key,
+            false => Some(0),
+        };
+        let key = mask_key.map(|mask_key| denoise.cache_key(input.id, mask_key));
+        let mut cache = self.denoise_cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, entry)) = key.and_then(|key| cache.iter().find(|(k, _)| *k == key)) {
+            return Ok(Some(Arc::clone(entry)));
+        }
+        let profile = self.noise_profile(input)?;
+        if !profile.usable() {
+            return Ok(None);
+        }
+        let size = (input.width, input.height);
+        let output = crate::render::gpu::compute::encode(&self.context, |enc| {
+            denoise.encode(
+                enc,
+                &input.texture_view,
+                size,
+                input.is_raw == 1,
+                mask_view,
+                &profile,
+            )
+        })?;
+        let entry = Arc::new(GpuImageEntry {
+            id: NEXT_GPU_IMAGE_ID.fetch_add(1, Ordering::Relaxed),
+            texture: output.texture.clone(),
+            texture_view: output.view.clone(),
+            gf_coeffs_view: input.gf_coeffs_view.clone(),
+            tone_base_view: input.tone_base_view.clone(),
+            haze_view: input.haze_view.clone(),
+            airlight_view: input.airlight_view.clone(),
+            is_raw: input.is_raw,
+            width: input.width,
+            height: input.height,
+            transform_key: input.transform_key,
+            source_identity: input.source_identity,
+        });
+        if let Some(key) = key {
+            if cache.len() >= GPU_IMAGE_CACHE_ENTRIES {
+                cache.remove(0);
+            }
+            cache.push((key, Arc::clone(&entry)));
+        }
+        Ok(Some(entry))
     }
 
     pub fn motion_blurred(
