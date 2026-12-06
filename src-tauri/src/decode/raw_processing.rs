@@ -279,14 +279,6 @@ pub fn develop_raw_image(
     {
         check_cancel()?;
         let camera = camera_to_working.camera(wb, clamp_limit);
-        let capture = Capture {
-            radius: if fast_demosaic {
-                None
-            } else {
-                mosaic.blur_radius()
-            },
-            camera: Some(camera.matrix),
-        };
         let finish = finish(Some(camera), mosaic.floor());
         let crop = |dim| {
             default_crop(
@@ -296,16 +288,17 @@ pub fn develop_raw_image(
                 dim,
             )
         };
-        let image = if fast_demosaic {
+        let (radius, image) = if fast_demosaic {
             let (data, dim) = mosaic.bin();
             check_cancel()?;
             let crop = crop(dim);
-            develop::finish_rgb(
+            let image = develop::finish_rgb(
                 &crop_rows(&data, dim.w, crop),
                 crop.d.w as u32,
                 crop.d.h as u32,
                 &finish,
-            )
+            );
+            (None, image)
         } else {
             let domain = mosaic.domain();
             let crop = crop(domain.d);
@@ -313,7 +306,16 @@ pub fn develop_raw_image(
                 Point::new(domain.p.x + crop.p.x, domain.p.y + crop.p.y),
                 crop.d,
             );
-            mosaic.develop(crop, &finish, check_cancel)?
+            // the capture radius is measured while the mosaic is developed
+            let (radius, image) = rayon::join(
+                || mosaic.blur_radius(),
+                || mosaic.develop(crop, &finish, check_cancel),
+            );
+            (radius, image?)
+        };
+        let capture = Capture {
+            radius,
+            camera: Some(camera.matrix),
         };
         return Ok((DynamicImage::ImageRgb32F(image), capture));
     }
