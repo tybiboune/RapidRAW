@@ -131,6 +131,7 @@ fn process_preview_job(
         );
     }
 
+    crate::ai::shake_reduction::ensure_generated(app_handle, &loaded_image, &adjustments_clone);
     crate::ai::denoise::ensure_generated(app_handle, &loaded_image, &adjustments_clone);
     crate::ai::upscale::ensure_generated(app_handle, &loaded_image, &adjustments_clone);
 

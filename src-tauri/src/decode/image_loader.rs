@@ -121,12 +121,33 @@ fn prepare_reduced_base_image<'a>(
     path: &str,
     adjustments: &Value,
 ) -> Result<Cow<'a, DynamicImage>> {
-    // The order is fixed, whenever each tool was switched on: the developed picture, its denoise, then
-    // what the picture is made of (negative conversion, skin renewal, brushed repairs), and the upscaler
-    // or Superfocus after all of those, as a retoucher repairs first and resizes and sharpens last.
-    let denoised = crate::ai::denoise::apply_ai_denoise(base_image, path, adjustments);
+    // The order is fixed, whenever each tool was switched on: the developed picture with its camera shake
+    // reduced, its denoise, then what the picture is made of (negative conversion, skin renewal, brushed
+    // repairs), and the upscaler or Superfocus after all of those, as a retoucher repairs first and resizes
+    // and sharpens last.
+    match crate::ai::shake_reduction::apply_shake_reduction(base_image, path, adjustments) {
+        Cow::Borrowed(base) => prepare_from(base, full_dims, path, adjustments),
+        Cow::Owned(steadied) => {
+            let staged = match prepare_from(&steadied, full_dims, path, adjustments)? {
+                Cow::Owned(image) => Some(image),
+                Cow::Borrowed(_) => None,
+            };
+            Ok(Cow::Owned(staged.unwrap_or(steadied)))
+        }
+    }
+}
+
+/// The AI bases (denoise, then the upscaler) and the content steps, from the developed picture or from it
+/// with its camera shake reduced.
+fn prepare_from<'a>(
+    base: &'a DynamicImage,
+    full_dims: (u32, u32),
+    path: &str,
+    adjustments: &Value,
+) -> Result<Cow<'a, DynamicImage>> {
+    let denoised = crate::ai::denoise::apply_ai_denoise(base, path, adjustments);
     let (upscaled, content_done) =
-        crate::ai::upscale::apply_ai_upscale(base_image, denoised, path, adjustments);
+        crate::ai::upscale::apply_ai_upscale(base, denoised, path, adjustments);
     if content_done {
         return Ok(upscaled);
     }

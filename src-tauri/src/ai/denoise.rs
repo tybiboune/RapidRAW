@@ -1,5 +1,6 @@
 use crate::ai::base_cache::{BaseCache, CachedBase, HALF_CHUNK, entry_key, source_string};
 use crate::ai::models::RawForgeVariant;
+use crate::ai::shake_reduction;
 use crate::app::state::{AppState, LoadedImage};
 use crate::render::adjustment_utils::is_effect_enabled;
 use crate::render::color_space::working_luma;
@@ -101,9 +102,13 @@ pub fn cache_epoch() -> u64 {
     CACHE.epoch()
 }
 
-pub fn full_strength(path: &str, method: DenoiseMethod) -> Option<Arc<CachedBase>> {
+fn key(source: &str, method: DenoiseMethod, steady: bool) -> String {
+    entry_key(source, &shake_reduction::tag(method.tag(), steady))
+}
+
+pub fn full_strength(path: &str, method: DenoiseMethod, steady: bool) -> Option<Arc<CachedBase>> {
     let source = source_string(path);
-    CACHE.load(&entry_key(&source, method.tag()), &source)
+    CACHE.load(&key(&source, method, steady), &source)
 }
 
 pub fn blend_strength(adjustments: &serde_json::Value) -> (f32, f32) {
@@ -154,7 +159,8 @@ pub fn apply_ai_denoise<'a>(
     }
 
     let method = DenoiseMethod::from_adjustments(adjustments);
-    let Some(entry) = full_strength(path, method) else {
+    let steady = shake_reduction::is_enabled(adjustments);
+    let Some(entry) = full_strength(path, method, steady) else {
         return Cow::Borrowed(base);
     };
 
@@ -375,7 +381,7 @@ fn remove_tile_grid(image: &mut Rgb32FImage) {
 
 pub(crate) const LOW_BLOCK: usize = 16;
 
-fn restore_low_frequencies(denoised: &mut Rgb32FImage, source: &Rgb32FImage) {
+pub(crate) fn restore_low_frequencies(denoised: &mut Rgb32FImage, source: &Rgb32FImage) {
     let (w, h) = (source.width() as usize, source.height() as usize);
     restore_means(denoised, w, h, block_means(source, w, h), |_| 1.0);
 }
@@ -543,13 +549,14 @@ pub fn ensure_generated(
         return;
     }
 
-    let source = source_string(&loaded_image.path);
+    let path = loaded_image.path.clone();
+    let steady = shake_reduction::is_enabled(adjustments);
+    if shake_reduction::is_waiting(&path, steady) {
+        return;
+    }
+    let source = source_string(&path);
     let method = DenoiseMethod::from_adjustments(adjustments);
-    let Some(job) = CACHE.job(
-        entry_key(&source, method.tag()),
-        &loaded_image.image,
-        source,
-    ) else {
+    let Some(job) = CACHE.job(key(&source, method, steady), &loaded_image.image, source) else {
         return;
     };
     let session = load_session(app_handle.clone(), method);
@@ -563,20 +570,25 @@ pub fn ensure_generated(
         job,
         true,
         session,
-        move |session, base, progress| run_denoiser(base, session.as_ref(), info, progress),
+        move |session, base, progress| {
+            let input = shake_reduction::steadied(base, &path, steady)?;
+            run_denoiser(&input, session.as_ref(), info, progress)
+        },
     );
 }
 
-pub fn has_cached_entry(path: &str, method: DenoiseMethod) -> bool {
+pub fn has_cached_entry(path: &str, method: DenoiseMethod, steady: bool) -> bool {
     let source = source_string(path);
-    CACHE.has_entry(&entry_key(&source, method.tag()), &source)
+    CACHE.has_entry(&key(&source, method, steady), &source)
 }
 
 pub fn is_generating(path: &str) -> bool {
     let source = source_string(path);
-    DenoiseMethod::ALL
-        .iter()
-        .any(|&method| CACHE.is_pending(&entry_key(&source, method.tag())))
+    DenoiseMethod::ALL.iter().any(|&method| {
+        [false, true]
+            .into_iter()
+            .any(|steady| CACHE.is_pending(&key(&source, method, steady)))
+    })
 }
 
 pub fn generate_for_base(
@@ -584,8 +596,11 @@ pub fn generate_for_base(
     path: &str,
     base: &DynamicImage,
     method: DenoiseMethod,
+    steady: bool,
 ) -> Result<bool, String> {
-    let key = entry_key(&source_string(path), method.tag());
+    if let Some(waiting) = shake_reduction::wait(path, steady) {
+        return waiting;
+    }
     let info = RunInfo {
         method,
         iso: read_iso_of(path),
@@ -594,9 +609,12 @@ pub fn generate_for_base(
         app_handle,
         path,
         base,
-        key,
+        key(&source_string(path), method, steady),
         load_session(app_handle.clone(), method),
-        move |session, base, progress| run_denoiser(base, session.as_ref(), info, progress),
+        move |session, base, progress| {
+            let input = shake_reduction::steadied(base, path, steady)?;
+            run_denoiser(&input, session.as_ref(), info, progress)
+        },
     )
 }
 

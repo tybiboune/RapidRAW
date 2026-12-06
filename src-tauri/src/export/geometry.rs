@@ -460,7 +460,7 @@ fn float_samples(image: &mut DynamicImage) -> Option<&mut [f32]> {
     }
 }
 
-fn resize_unclamped(
+pub(crate) fn resize_unclamped(
     mut image: DynamicImage,
     resize: impl Fn(&DynamicImage) -> DynamicImage,
 ) -> DynamicImage {

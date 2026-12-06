@@ -124,6 +124,7 @@ impl MaskKind {
 }
 
 enum Job {
+    ShakeReduction,
     Denoise(DenoiseMethod),
     Upscale,
     EffectMap(EffectMapKind),
@@ -137,6 +138,7 @@ enum Job {
 impl Job {
     fn kind_label(&self) -> &'static str {
         match self {
+            Job::ShakeReduction => "shakeReduction",
             Job::Denoise(_) => "denoise",
             Job::Upscale => "upscale",
             Job::EffectMap(EffectMapKind::Depth) => "depthMap",
@@ -233,6 +235,9 @@ fn ai_sub_masks(adjustments: &Value) -> impl Iterator<Item = (MaskKind, &Value)>
 
 pub fn has_ai_results(adjustments: &Value) -> bool {
     ai_sub_masks(adjustments).next().is_some()
+        || adjustments["shakeReductionEnabled"]
+            .as_bool()
+            .unwrap_or(false)
         || adjustments["aiDenoiseEnabled"].as_bool().unwrap_or(false)
         || adjustments["aiUpscaleEnabled"].as_bool().unwrap_or(false)
         || adjustments["superfocusEnabled"].as_bool().unwrap_or(false)
@@ -249,9 +254,13 @@ fn sub_mask_id(sub_mask: &Value) -> Option<&str> {
 fn plan(adjustments: &Value, path: &str, source_id: &str) -> Vec<Job> {
     let mut jobs = Vec::new();
 
+    let steady = crate::ai::shake_reduction::is_enabled(adjustments);
+    if steady && !crate::ai::shake_reduction::has_cached_entry(path) {
+        jobs.push(Job::ShakeReduction);
+    }
     let denoise_method = DenoiseMethod::from_adjustments(adjustments);
     if crate::ai::denoise::is_enabled(adjustments)
-        && !crate::ai::denoise::has_cached_entry(path, denoise_method)
+        && !crate::ai::denoise::has_cached_entry(path, denoise_method, steady)
     {
         jobs.push(Job::Denoise(denoise_method));
     }
@@ -692,7 +701,10 @@ fn finish_path(app_handle: &AppHandle, path: &str, result: Result<Outcome, Strin
         Ok(Outcome::Interrupted) => queue.pending.push_front(path.to_string()),
         Ok(Outcome::Deferred) => {
             queue.pending.push_back(path.to_string());
-            if crate::ai::denoise::is_generating(path) || crate::ai::upscale::is_generating(path) {
+            if crate::ai::shake_reduction::is_generating(path)
+                || crate::ai::denoise::is_generating(path)
+                || crate::ai::upscale::is_generating(path)
+            {
                 queue.deferred.insert(path.to_string());
             }
         }
@@ -981,8 +993,20 @@ fn run_jobs(
         }
 
         let job_result = match &job {
+            Job::ShakeReduction => {
+                match crate::ai::shake_reduction::generate_for_base(app_handle, path, &base) {
+                    Ok(false) => {
+                        outcome = Outcome::Deferred;
+                        continue;
+                    }
+                    result => result.map(|_| ()),
+                }
+            }
             Job::Denoise(method) => {
-                match crate::ai::denoise::generate_for_base(app_handle, path, &base, *method) {
+                let steady = crate::ai::shake_reduction::is_enabled(adjustments);
+                match crate::ai::denoise::generate_for_base(
+                    app_handle, path, &base, *method, steady,
+                ) {
                     Ok(false) => {
                         outcome = Outcome::Deferred;
                         continue;

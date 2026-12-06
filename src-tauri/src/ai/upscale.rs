@@ -1,5 +1,6 @@
 use crate::ai::base_cache::{BaseCache, entry_key, source_string};
 use crate::ai::denoise::DenoiseMethod;
+use crate::ai::shake_reduction;
 use crate::app::state::{AppState, LoadedImage};
 use crate::decode::formats::is_raw_file;
 use crate::library::sidecars::parse_virtual_path;
@@ -92,6 +93,8 @@ pub fn output_factor(adjustments: &serde_json::Value) -> u32 {
 struct Plan {
     factor: u32,
     keep_size: bool,
+    // made from the picture with its camera shake reduced (shake_reduction), which is then its own result
+    steady: bool,
 }
 
 fn plan(adjustments: &serde_json::Value, size: (u32, u32)) -> Plan {
@@ -106,11 +109,13 @@ fn plan(adjustments: &serde_json::Value, size: (u32, u32)) -> Plan {
         Plan {
             factor,
             keep_size: true,
+            steady: shake_reduction::is_enabled(adjustments),
         }
     } else {
         Plan {
             factor: factor(adjustments, size),
             keep_size: false,
+            steady: shake_reduction::is_enabled(adjustments),
         }
     }
 }
@@ -148,7 +153,8 @@ fn key(path: &str, denoise: Option<DenoiseMethod>, plan: Plan) -> String {
     };
     // a Superfocus result is the picture at its own size, so it is kept apart from the enlarged one
     let kind = if plan.keep_size { SUPERFOCUS_TAG } else { "" };
-    entry_key(&source_string(path), &format!("{model}{kind}+{input}"))
+    let tag = format!("{model}{kind}+{input}");
+    entry_key(&source_string(path), &shake_reduction::tag(&tag, plan.steady))
 }
 
 /// What the picture is made of before it is upscaled, beyond its development and denoise: the negative
@@ -304,7 +310,7 @@ fn run_with_content(
     session: &Session,
     on_progress: &(dyn Fn(f32) + Sync),
 ) -> Result<Rgb32FImage, String> {
-    let plain_input = input_for(base, path, input)?;
+    let plain_input = input_for(base, path, input, plan.steady)?;
     let Some(_) = tag else {
         return run(&plain_input, session, plan, on_progress);
     };
@@ -848,10 +854,11 @@ fn input_for(
     base: &DynamicImage,
     path: &str,
     denoise: Option<DenoiseMethod>,
+    steady: bool,
 ) -> Result<Rgb32FImage, String> {
     let input = match denoise {
-        None => Cow::Borrowed(base),
-        Some(method) => crate::ai::denoise::full_strength(path, method)
+        None => shake_reduction::steadied(base, path, steady)?,
+        Some(method) => crate::ai::denoise::full_strength(path, method, steady)
             .filter(|entry| (entry.width, entry.height) == base.dimensions())
             .map(|entry| Cow::Owned(DynamicImage::ImageRgb32F(entry.to_rgb32f())))
             .ok_or_else(|| "AI denoise result is not available".to_string())?,
@@ -972,10 +979,10 @@ async fn load_session(app_handle: tauri::AppHandle, factor: u32) -> Result<Sessi
     session.map_err(|e| e.to_string())
 }
 
-fn waiting_for_denoise(path: &str, denoise: Option<DenoiseMethod>) -> bool {
+fn waiting_for_denoise(path: &str, denoise: Option<DenoiseMethod>, steady: bool) -> bool {
     denoise.is_some_and(|method| {
         crate::ai::denoise::is_generating(path)
-            || crate::ai::denoise::full_strength(path, method).is_none()
+            || crate::ai::denoise::full_strength(path, method, steady).is_none()
     })
 }
 
@@ -989,9 +996,12 @@ pub fn ensure_generated(
     }
     let path = loaded_image.path.clone();
     let plan = plan(adjustments, loaded_image.image.dimensions());
+    if shake_reduction::is_waiting(&path, plan.steady) {
+        return;
+    }
     let tag = content_tag(adjustments);
     for input in inputs(adjustments) {
-        if waiting_for_denoise(&path, input) {
+        if waiting_for_denoise(&path, input, plan.steady) {
             continue;
         }
         let key = content_key(&path, input, plan, tag);
@@ -1030,6 +1040,7 @@ pub fn ensure_generated(
 // is there: one too big for four is only ever made at two. Superfocus always runs the network asked for.
 pub fn has_cached_entry(path: &str, adjustments: &serde_json::Value) -> bool {
     let source = source_string(path);
+    let steady = shake_reduction::is_enabled(adjustments);
     let plans: Vec<Plan> = if superfocus(adjustments) {
         vec![plan(adjustments, (0, 0))]
     } else if requested_factor(adjustments) == 4 {
@@ -1037,12 +1048,14 @@ pub fn has_cached_entry(path: &str, adjustments: &serde_json::Value) -> bool {
             .map(|factor| Plan {
                 factor,
                 keep_size: false,
+                steady,
             })
             .to_vec()
     } else {
         vec![Plan {
             factor: 2,
             keep_size: false,
+            steady,
         }]
     };
     let tag = content_tag(adjustments);
@@ -1062,7 +1075,14 @@ pub fn is_generating(path: &str) -> bool {
         .any(|input| {
             [2, 4].iter().any(|&factor| {
                 [false, true].iter().any(|&keep_size| {
-                    CACHE.is_pending(&key(path, input, Plan { factor, keep_size }))
+                    [false, true].iter().any(|&steady| {
+                        let plan = Plan {
+                            factor,
+                            keep_size,
+                            steady,
+                        };
+                        CACHE.is_pending(&key(path, input, plan))
+                    })
                 })
             })
         })
@@ -1075,9 +1095,12 @@ pub fn generate_for_base(
     adjustments: &serde_json::Value,
 ) -> Result<bool, String> {
     let plan = plan(adjustments, base.dimensions());
+    if let Some(waiting) = shake_reduction::wait(path, plan.steady) {
+        return waiting;
+    }
     let tag = content_tag(adjustments);
     for input in inputs(adjustments) {
-        if waiting_for_denoise(path, input) {
+        if waiting_for_denoise(path, input, plan.steady) {
             return if crate::ai::denoise::is_generating(path) {
                 Ok(false)
             } else {
@@ -1221,6 +1244,7 @@ mod tests {
         let enlarged = Plan {
             factor: 4,
             keep_size: false,
+            steady: false,
         };
         assert_ne!(key("a.nef", None, p), key("a.nef", None, enlarged));
     }
