@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
-const MODEL_TAG: &str = "upscale-v4";
+const MODEL_TAG: &str = "upscale-v5";
 // the four-times model is another network, so its results are cached apart
 const MODEL_TAG_4X: &str = "upscale4-realplksr-v2";
 /// The longest side an upscaled picture may have: the render works on GPU textures, which most cards cap
@@ -396,7 +396,8 @@ fn upsample_add(dst: &mut [f32], src: &[f32], width: usize, height: usize, facto
                 for c in 0..3 {
                     let near = r0[x0 * 3 + c] + (r0[x1 * 3 + c] - r0[x0 * 3 + c]) * wx;
                     let far = r1[x0 * 3 + c] + (r1[x1 * 3 + c] - r1[x0 * 3 + c]) * wx;
-                    row[ox * 3 + c] += near + (far - near) * wy;
+                    let v = &mut row[ox * 3 + c];
+                    *v = (*v + near + (far - near) * wy).max(0.0);
                 }
             }
         });
@@ -892,14 +893,26 @@ fn run_upscaler(
     }
     output.par_iter_mut().for_each(|v| *v = v.powf(GAMMA));
 
-    let excess: Vec<f32> = input
-        .as_raw()
-        .par_iter()
-        .map(|&v| (v - 1.0).max(0.0))
-        .collect();
+    // RapidRes (two times): what the model took out at the input's own size - grain, faint detail, and
+    // highlights above 1 - is put back. The four-times RealPLKSR is another network: only its highlights
+    // above 1 are, as before.
+    let residual: Vec<f32> = if factor == 2 {
+        let mut residual = shake_reduction::halve(&output).into_raw();
+        residual
+            .par_iter_mut()
+            .zip(input.as_raw().par_iter())
+            .for_each(|(v, &s)| *v = s - *v);
+        residual
+    } else {
+        input
+            .as_raw()
+            .par_iter()
+            .map(|&v| (v - 1.0).max(0.0))
+            .collect()
+    };
     upsample_add(
         &mut output,
-        &excess,
+        &residual,
         w as usize,
         h as usize,
         factor as usize,
