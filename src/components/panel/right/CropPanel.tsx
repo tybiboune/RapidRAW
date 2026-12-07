@@ -338,16 +338,7 @@ export default function CropPanel() {
     return null;
   }, [adjustments.aspectRatio, aspectRatio, originalRatio, PRESETS, ALL_PRESETS]);
 
-  let orientation = Orientation.Horizontal;
-  if (activePreset && activePreset.value && activePreset.value !== 1) {
-    let baseRatio: number | null = activePreset.value;
-    if (activePreset.value === ORIGINAL_RATIO) {
-      baseRatio = originalRatio;
-    }
-    if (baseRatio && aspectRatio && Math.abs(aspectRatio - baseRatio) > RATIO_TOLERANCE) {
-      orientation = Orientation.Vertical;
-    }
-  }
+  const orientation = aspectRatio !== null && aspectRatio < 1 ? Orientation.Vertical : Orientation.Horizontal;
 
   const isCustomActive = aspectRatio !== null && (isCustomMode || !activePreset);
   const selectedPreset = isCustomActive ? null : activePreset;
@@ -558,7 +549,7 @@ export default function CropPanel() {
   };
 
   const isPresetActive = (preset: CropPreset) => preset === selectedPreset;
-  const isOrientationToggleDisabled = !aspectRatio || aspectRatio === 1 || selectedPreset?.value === ORIGINAL_RATIO;
+  const isOrientationToggleDisabled = !aspectRatio || aspectRatio === 1;
 
   const fineRotation = useMemo(() => {
     return rotation || 0;
