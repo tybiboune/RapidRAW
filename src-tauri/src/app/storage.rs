@@ -40,6 +40,7 @@ fn mark_used_interval() -> Duration {
 }
 
 pub fn apply_cache_limits(settings: &AppSettings) {
+    crate::adjustments::capture_sharpening::configure(settings);
     set_thumbnail_limit_gb(
         settings
             .thumbnail_cache_limit_gb

@@ -122,17 +122,22 @@ fn prepare_reduced_base_image<'a>(
     adjustments: &Value,
 ) -> Result<Cow<'a, DynamicImage>> {
     // The order is fixed, whenever each tool was switched on: the developed picture with its camera shake
-    // reduced, its denoise, then what the picture is made of (negative conversion, skin renewal, brushed
-    // repairs), and the upscaler or Superfocus after all of those, as a retoucher repairs first and resizes
-    // and sharpens last.
-    match crate::ai::shake_reduction::apply_shake_reduction(base_image, path, adjustments) {
+    // reduced, or else capture sharpened (the AI denoise and RapidRes are trained on that input), its
+    // denoise, then what the picture is made of (negative conversion, skin renewal, brushed repairs), and
+    // the upscaler or Superfocus after all of those, as a retoucher repairs first and resizes last.
+    let (input, steadied) =
+        match crate::ai::shake_reduction::apply_shake_reduction(base_image, path, adjustments) {
+            Cow::Borrowed(base) => (Cow::Borrowed(base), false),
+            steadied => (steadied, true),
+        };
+    match crate::adjustments::capture_sharpening::apply(input, path, steadied) {
         Cow::Borrowed(base) => prepare_from(base, full_dims, path, adjustments),
-        Cow::Owned(steadied) => {
-            let staged = match prepare_from(&steadied, full_dims, path, adjustments)? {
+        Cow::Owned(prepared) => {
+            let staged = match prepare_from(&prepared, full_dims, path, adjustments)? {
                 Cow::Owned(image) => Some(image),
                 Cow::Borrowed(_) => None,
             };
-            Ok(Cow::Owned(staged.unwrap_or(steadied)))
+            Ok(Cow::Owned(staged.unwrap_or(prepared)))
         }
     }
 }
@@ -165,11 +170,8 @@ pub(crate) fn apply_content_steps<'a>(
 ) -> Result<Cow<'a, DynamicImage>> {
     let source_path = crate::library::sidecars::parse_virtual_path(path).0;
     let is_raw = is_raw_file(source_path.to_string_lossy().as_ref());
-    // capture sharpening restores what the lens and the demosaic softened; it only acts on the picture at
-    // the size it was decoded at, so it goes before anything is laid on it
-    let sharpened = crate::adjustments::capture_sharpening::apply(image, path, adjustments);
     let converted = crate::adjustments::negative_conversion::apply_negative_conversion(
-        sharpened,
+        image,
         is_raw,
         adjustments,
     );
