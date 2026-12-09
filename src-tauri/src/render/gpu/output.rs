@@ -209,6 +209,7 @@ fn process_and_get_dynamic_image_inner(
             is_raw,
             width,
             height,
+            scale: source.texel_scale(),
             transform_key,
             source_identity: identity,
         });

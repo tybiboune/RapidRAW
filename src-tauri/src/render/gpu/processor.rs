@@ -1103,6 +1103,7 @@ impl GpuProcessor {
                 enc,
                 &input.texture_view,
                 size,
+                input.scale,
                 input.is_raw == 1,
                 mask_view,
                 &profile,
@@ -1119,6 +1120,7 @@ impl GpuProcessor {
             is_raw: input.is_raw,
             width: input.width,
             height: input.height,
+            scale: input.scale,
             transform_key: input.transform_key,
             source_identity: input.source_identity,
         });
@@ -1220,6 +1222,7 @@ impl GpuProcessor {
                 is_raw: input.is_raw,
                 width: input.width,
                 height: input.height,
+                scale: input.scale,
                 transform_key: input.transform_key,
                 source_identity: input.source_identity,
             },

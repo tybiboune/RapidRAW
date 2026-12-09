@@ -230,6 +230,8 @@ pub struct GpuImageEntry {
     pub is_raw: u32,
     pub width: u32,
     pub height: u32,
+    /// how many pixels of the full picture one texel of this one covers (above 1 in a reduced preview)
+    pub scale: f32,
     pub transform_key: u64,
     pub source_identity: u64,
 }
