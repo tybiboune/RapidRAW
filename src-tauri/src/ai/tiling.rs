@@ -41,8 +41,10 @@ const SHAKE_REDUCTION_TILE: TileParams = TileParams {
     cs: 384,
     margin: 16,
     overlap: 32,
-    output: "output",
 };
+
+/// The name of the shake reduction model's picture output.
+const SHAKE_REDUCTION_OUTPUT: &str = "output";
 
 #[inline]
 fn mirror_coord(c: i32, size: i32) -> i32 {
@@ -113,6 +115,19 @@ fn run_plain(session: &Mutex<Session>, tile: Array4<f32>) -> Result<Array4<f32>>
     let mut sess = session.lock().unwrap();
     let outputs = gpu_inference(sess.run(ort::inputs![t_input]))?;
     outputs[0]
+        .try_extract_array::<f32>()?
+        .as_standard_layout()
+        .into_owned()
+        .into_dimensionality::<ndarray::Ix4>()
+        .map_err(|e| anyhow::anyhow!("Unexpected output shape: {}", e))
+}
+
+/// One tile through a network whose picture is the output named `name`.
+fn run_named(session: &Mutex<Session>, tile: Array4<f32>, name: &str) -> Result<Array4<f32>> {
+    let t_input = Tensor::from_array(tile)?;
+    let mut sess = session.lock().unwrap();
+    let outputs = gpu_inference(sess.run(ort::inputs![t_input]))?;
+    outputs[name]
         .try_extract_array::<f32>()?
         .as_standard_layout()
         .into_owned()
@@ -438,5 +453,6 @@ pub fn run_ai_shake_reduction(
     session: &Mutex<Session>,
     on_progress: &dyn Fn(f32),
 ) -> Result<Rgb32FImage> {
-    run_tiled(rgb_img, session, SHAKE_REDUCTION_TILE, 1, on_progress)
+    let infer = |tile| run_named(session, tile, SHAKE_REDUCTION_OUTPUT);
+    run_tiled(rgb_img, &infer, SHAKE_REDUCTION_TILE, 1, on_progress)
 }

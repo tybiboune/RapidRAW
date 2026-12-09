@@ -605,7 +605,10 @@ impl DecodeFingerprint {
             .map(f32::to_bits)
             .hash(&mut hasher);
         // capture sharpening is decided when the picture is decoded, so its setting is part of the decode
-        settings.capture_sharpening.map(f32::to_bits).hash(&mut hasher);
+        settings
+            .capture_sharpening
+            .map(f32::to_bits)
+            .hash(&mut hasher);
         settings.apply_preprocessing_to_non_raws.hash(&mut hasher);
         settings.use_apple_raw9.hash(&mut hasher);
         let denoised = crate::integrations::dxo::existing_denoised(path)
