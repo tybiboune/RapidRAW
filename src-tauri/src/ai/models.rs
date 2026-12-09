@@ -112,11 +112,11 @@ const DENOISE_FILENAME: &str = "nind_denoise_utnet_684.onnx";
 
 const DENOISE_SHA256: &str = "ee3586279d514df557ff3f7dec6df37fafc51ba5d3a3435b2cc9ac2d9017e7fe";
 
-const UPSCALE_URL: &str = "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/2xBHI_small_span_rapidraw.onnx?download=true";
+const UPSCALE_URL: &str = "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/2xBHI_small_span_rapidraw_v4.onnx?download=true";
 
-const UPSCALE_FILENAME: &str = "2xBHI_small_span_rapidraw.onnx";
+const UPSCALE_FILENAME: &str = "2xBHI_small_span_rapidraw_v4.onnx";
 
-const UPSCALE_SHA256: &str = "9d3a51deab2518cde257048180070b078840f2aa32326b8bf0e86f15f2a689a0";
+const UPSCALE_SHA256: &str = "9a635d77f101558d696da18cfa2b1821cf6d8f4c547e0ba699e6008eb3945c70";
 
 const UPSCALE_SPATIAL_DIMS: [&str; 2] = ["h", "w"];
 
@@ -127,6 +127,20 @@ const UPSCALE4_URL: &str = "https://huggingface.co/darktable-org/upscale-realplk
 const UPSCALE4_FILENAME: &str = "realplksr_x4_darktable.onnx";
 
 const UPSCALE4_SHA256: &str = "8ce692652494e2e5c31e1f7c7ab61eb084e9a450cde727a374f5d6746cfe054b";
+
+const SHAKE_REDUCTION_FP16_URL: &str = "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/fftformer_realblur_j_rapidraw_fp16.onnx?download=true";
+
+const SHAKE_REDUCTION_FP16_FILENAME: &str = "fftformer_realblur_j_rapidraw_fp16.onnx";
+
+const SHAKE_REDUCTION_FP16_SHA256: &str =
+    "0455d6baeb838c57f11d69941bafb5cfe1279f9effa4187a744dbf0e71d19d15";
+
+const SHAKE_REDUCTION_FP32_URL: &str = "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/fftformer_realblur_j_rapidraw.onnx?download=true";
+
+const SHAKE_REDUCTION_FP32_FILENAME: &str = "fftformer_realblur_j_rapidraw.onnx";
+
+const SHAKE_REDUCTION_FP32_SHA256: &str =
+    "b005c2e595ffa4f59f4c99a2570a6d30dff5d236d57ab9a54022717d6196d5c6";
 
 const LAMA_URL: &str =
     "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/lama_fp16.onnx?download=true";
@@ -380,6 +394,20 @@ const UPSCALE4_ASSET: ModelAsset = ModelAsset {
     url: UPSCALE4_URL,
     sha256: Some(UPSCALE4_SHA256),
     name: "Super Resolution Model (x4)",
+};
+
+const SHAKE_REDUCTION_FP16_ASSET: ModelAsset = ModelAsset {
+    filename: SHAKE_REDUCTION_FP16_FILENAME,
+    url: SHAKE_REDUCTION_FP16_URL,
+    sha256: Some(SHAKE_REDUCTION_FP16_SHA256),
+    name: "Shake Reduction Model",
+};
+
+const SHAKE_REDUCTION_FP32_ASSET: ModelAsset = ModelAsset {
+    filename: SHAKE_REDUCTION_FP32_FILENAME,
+    url: SHAKE_REDUCTION_FP32_URL,
+    sha256: Some(SHAKE_REDUCTION_FP32_SHA256),
+    name: "Shake Reduction Model",
 };
 
 const LAMA_ASSET: ModelAsset = ModelAsset {
@@ -745,6 +773,15 @@ fn gpu_allowed_on_platform() -> bool {
 }
 
 type GpuModelPatch = fn() -> ort::Result<(Model, Vec<Output>)>;
+
+// the shake reduction model comes in half precision for the GPU, where the platform runs it well
+fn half_precision_gpu() -> bool {
+    gpu_allowed_on_platform() && !cfg!(target_os = "linux")
+}
+
+fn gpu_provider_available() -> bool {
+    gpu_execution_provider().is_some()
+}
 
 fn i64_initializer(values: &[i64]) -> ort::Result<Tensor<i64>> {
     let mut tensor = Tensor::<i64>::new(&Allocator::default(), [values.len()])?;
@@ -1344,6 +1381,29 @@ pub async fn get_or_init_upscale4_model(
         .upscale4_model = Some(session.clone());
 
     Ok(session)
+}
+
+pub async fn load_shake_reduction_model(
+    app_handle: &tauri::AppHandle,
+    ai_init_lock: &TokioMutex<()>,
+) -> Result<Session> {
+    let gpu = gpu_acceleration_enabled(app_handle) && gpu_provider_available();
+    let asset = if gpu && half_precision_gpu() {
+        &SHAKE_REDUCTION_FP16_ASSET
+    } else {
+        &SHAKE_REDUCTION_FP32_ASSET
+    };
+    let models_dir = get_models_dir(app_handle)?;
+    {
+        let _guard = ai_init_lock.lock().await;
+        download_and_verify_model(app_handle, &models_dir, asset).await?;
+    }
+    build_session(
+        &models_dir.join(asset.filename),
+        SessionKind::OneShot,
+        gpu,
+        None,
+    )
 }
 
 pub async fn get_or_init_clip_models(

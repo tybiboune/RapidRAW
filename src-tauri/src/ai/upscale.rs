@@ -1,5 +1,7 @@
+use crate::adjustments::capture_sharpening;
 use crate::ai::base_cache::{BaseCache, entry_key, source_string};
 use crate::ai::denoise::DenoiseMethod;
+use crate::ai::shake_reduction;
 use crate::app::state::{AppState, LoadedImage};
 use crate::render::adjustment_utils::is_effect_enabled;
 use crate::render::color_space::working_luma;
@@ -11,7 +13,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
-const MODEL_TAG: &str = "upscale-v4";
+const MODEL_TAG: &str = "upscale-v6";
 // the four-times model is another network, so its results are cached apart
 const MODEL_TAG_4X: &str = "upscale4-realplksr-v2";
 /// The longest side an upscaled picture may have: the render works on GPU textures, which most cards cap
@@ -88,6 +90,8 @@ pub fn output_factor(adjustments: &serde_json::Value) -> u32 {
 struct Plan {
     factor: u32,
     keep_size: bool,
+    // made from the picture with its camera shake reduced (shake_reduction), which is then its own result
+    steady: bool,
 }
 
 fn plan(adjustments: &serde_json::Value, size: (u32, u32)) -> Plan {
@@ -102,11 +106,13 @@ fn plan(adjustments: &serde_json::Value, size: (u32, u32)) -> Plan {
         Plan {
             factor,
             keep_size: true,
+            steady: shake_reduction::is_enabled(adjustments),
         }
     } else {
         Plan {
             factor: factor(adjustments, size),
             keep_size: false,
+            steady: shake_reduction::is_enabled(adjustments),
         }
     }
 }
@@ -144,7 +150,9 @@ fn key(path: &str, denoise: Option<DenoiseMethod>, plan: Plan) -> String {
     };
     // a Superfocus result is the picture at its own size, so it is kept apart from the enlarged one
     let kind = if plan.keep_size { SUPERFOCUS_TAG } else { "" };
-    entry_key(&source_string(path), &format!("{model}{kind}+{input}"))
+    let tag = shake_reduction::tag(&format!("{model}{kind}+{input}"), plan.steady).into_owned();
+    // made from the picture with its capture sharpening, whose amount is then part of what it is
+    entry_key(&source_string(path), &capture_sharpening::tag(&tag, path))
 }
 
 /// What the picture is made of before it is upscaled, beyond its development and denoise: the negative
@@ -300,7 +308,7 @@ fn run_with_content(
     session: &Session,
     on_progress: &(dyn Fn(f32) + Sync),
 ) -> Result<Rgb32FImage, String> {
-    let plain_input = input_for(base, path, input)?;
+    let plain_input = input_for(base, path, input, plan.steady)?;
     let Some(_) = tag else {
         return run(&plain_input, session, plan, on_progress);
     };
@@ -386,7 +394,8 @@ fn upsample_add(dst: &mut [f32], src: &[f32], width: usize, height: usize, facto
                 for c in 0..3 {
                     let near = r0[x0 * 3 + c] + (r0[x1 * 3 + c] - r0[x0 * 3 + c]) * wx;
                     let far = r1[x0 * 3 + c] + (r1[x1 * 3 + c] - r1[x0 * 3 + c]) * wx;
-                    row[ox * 3 + c] += near + (far - near) * wy;
+                    let v = &mut row[ox * 3 + c];
+                    *v = (*v + near + (far - near) * wy).max(0.0);
                 }
             }
         });
@@ -704,14 +713,17 @@ fn input_for(
     base: &DynamicImage,
     path: &str,
     denoise: Option<DenoiseMethod>,
+    steady: bool,
 ) -> Result<Rgb32FImage, String> {
-    let Some(method) = denoise else {
-        return Ok(base.to_rgb32f());
-    };
-    crate::ai::denoise::full_strength(path, method)
-        .filter(|entry| (entry.width, entry.height) == base.dimensions())
-        .map(|entry| entry.to_rgb32f())
-        .ok_or_else(|| "AI denoise result is not available".to_string())
+    match denoise {
+        None => Ok(capture_sharpening::ai_input(base, path, steady)?
+            .into_owned()
+            .into_rgb32f()),
+        Some(method) => crate::ai::denoise::full_strength(path, method, steady)
+            .filter(|entry| (entry.width, entry.height) == base.dimensions())
+            .map(|entry| entry.to_rgb32f())
+            .ok_or_else(|| "AI denoise result is not available".to_string()),
+    }
 }
 
 fn run_upscaler(
@@ -740,14 +752,26 @@ fn run_upscaler(
     }
     output.par_iter_mut().for_each(|v| *v = v.powf(GAMMA));
 
-    let excess: Vec<f32> = input
-        .as_raw()
-        .par_iter()
-        .map(|&v| v - v.clamp(0.0, 1.0))
-        .collect();
+    // RapidRes (two times): what the model took out at the input's own size - grain, faint detail, and
+    // highlights above 1 - is put back. The four-times RealPLKSR is another network: only its highlights
+    // above 1 are, as before.
+    let residual: Vec<f32> = if factor == 2 {
+        let mut residual = shake_reduction::halve(&output).into_raw();
+        residual
+            .par_iter_mut()
+            .zip(input.as_raw().par_iter())
+            .for_each(|(v, &s)| *v = s - *v);
+        residual
+    } else {
+        input
+            .as_raw()
+            .par_iter()
+            .map(|&v| (v - 1.0).max(0.0))
+            .collect()
+    };
     upsample_add(
         &mut output,
-        &excess,
+        &residual,
         w as usize,
         h as usize,
         factor as usize,
@@ -827,8 +851,11 @@ async fn load_session(app_handle: tauri::AppHandle, factor: u32) -> Result<Sessi
     session.map_err(|e| e.to_string())
 }
 
-fn waiting_for_denoise(path: &str, denoise: Option<DenoiseMethod>) -> bool {
-    denoise.is_some_and(|method| crate::ai::denoise::full_strength(path, method).is_none())
+fn waiting_for_denoise(path: &str, denoise: Option<DenoiseMethod>, steady: bool) -> bool {
+    denoise.is_some_and(|method| {
+        crate::ai::denoise::is_generating(path)
+            || crate::ai::denoise::full_strength(path, method, steady).is_none()
+    })
 }
 
 pub fn ensure_generated(
@@ -841,9 +868,12 @@ pub fn ensure_generated(
     }
     let path = loaded_image.path.clone();
     let plan = plan(adjustments, loaded_image.image.dimensions());
+    if shake_reduction::is_waiting(&path, plan.steady) {
+        return;
+    }
     let tag = content_tag(adjustments);
     for input in inputs(adjustments) {
-        if waiting_for_denoise(&path, input) {
+        if waiting_for_denoise(&path, input, plan.steady) {
             continue;
         }
         let key = content_key(&path, input, plan, tag);
@@ -882,6 +912,7 @@ pub fn ensure_generated(
 // is there: one too big for four is only ever made at two. Superfocus always runs the network asked for.
 pub fn has_cached_entry(path: &str, adjustments: &serde_json::Value) -> bool {
     let source = source_string(path);
+    let steady = shake_reduction::is_enabled(adjustments);
     let plans: Vec<Plan> = if superfocus(adjustments) {
         vec![plan(adjustments, (0, 0))]
     } else if requested_factor(adjustments) == 4 {
@@ -889,12 +920,14 @@ pub fn has_cached_entry(path: &str, adjustments: &serde_json::Value) -> bool {
             .map(|factor| Plan {
                 factor,
                 keep_size: false,
+                steady,
             })
             .to_vec()
     } else {
         vec![Plan {
             factor: 2,
             keep_size: false,
+            steady,
         }]
     };
     let tag = content_tag(adjustments);
@@ -914,7 +947,14 @@ pub fn is_generating(path: &str) -> bool {
         .any(|input| {
             [2, 4].iter().any(|&factor| {
                 [false, true].iter().any(|&keep_size| {
-                    CACHE.is_pending(&key(path, input, Plan { factor, keep_size }))
+                    [false, true].iter().any(|&steady| {
+                        let plan = Plan {
+                            factor,
+                            keep_size,
+                            steady,
+                        };
+                        CACHE.is_pending(&key(path, input, plan))
+                    })
                 })
             })
         })
@@ -927,9 +967,12 @@ pub fn generate_for_base(
     adjustments: &serde_json::Value,
 ) -> Result<bool, String> {
     let plan = plan(adjustments, base.dimensions());
+    if let Some(waiting) = shake_reduction::wait(path, plan.steady) {
+        return waiting;
+    }
     let tag = content_tag(adjustments);
     for input in inputs(adjustments) {
-        if waiting_for_denoise(path, input) {
+        if waiting_for_denoise(path, input, plan.steady) {
             return if crate::ai::denoise::is_generating(path) {
                 Ok(false)
             } else {
@@ -1073,6 +1116,7 @@ mod tests {
         let enlarged = Plan {
             factor: 4,
             keep_size: false,
+            steady: false,
         };
         assert_ne!(key("a.nef", None, p), key("a.nef", None, enlarged));
     }

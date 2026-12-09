@@ -82,6 +82,7 @@ const NON_DEFAULTABLE_KEYS: &[&str] = &[
     "aiDenoiseEnabled",
     "aiUpscaleEnabled",
     "superfocusEnabled",
+    "shakeReductionEnabled",
     "lensBlurEnabled",
     "fogEnabled",
     "relightEnabled",

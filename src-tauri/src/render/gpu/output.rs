@@ -209,6 +209,7 @@ fn process_and_get_dynamic_image_inner(
             is_raw,
             width,
             height,
+            scale: source.texel_scale(),
             transform_key,
             source_identity: identity,
         });
@@ -225,13 +226,16 @@ fn process_and_get_dynamic_image_inner(
     let cache = cache.entries.last().unwrap();
     let mask_view =
         processor.mask_view(request.mask_bitmaps, width, height, request.mask_cache_key);
-    let motion = processor.motion_blurred(cache, &request, &mask_view)?;
+    // the noise reduction is its own pass now, on the picture before anything else is laid on it
+    let denoised = processor.denoised(cache, &request, &mask_view)?;
+    let source_entry = denoised.as_deref().unwrap_or(cache);
+    let motion = processor.motion_blurred(source_entry, &request, &mask_view)?;
     let (input, mask_view) = match &motion {
         Some(blurred) => (
             &blurred.entry,
             blurred.mask_view.clone().unwrap_or(mask_view),
         ),
-        None => (cache, mask_view),
+        None => (source_entry, mask_view),
     };
 
     let skip_readback = output_to_display;

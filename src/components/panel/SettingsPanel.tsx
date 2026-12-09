@@ -662,6 +662,7 @@ const THANKS_CREDITS: Array<{ name: string; url: string; description: ParseKeys 
     description: 'settings.thanks.list.depth',
   },
   { name: 'nind-denoise', url: 'https://github.com/trougnouf/nind-denoise', description: 'settings.thanks.list.nind' },
+  { name: 'FFTformer', url: 'https://github.com/kkkls/FFTformer', description: 'settings.thanks.list.fftformer' },
   {
     name: '2xBHI_small_span_pretrain',
     url: 'https://github.com/Phhofm/models/releases/tag/2xBHI_small_span_pretrain',
@@ -800,7 +801,7 @@ export default function SettingsPanel({
     thumbnailWorkerThreads: appSettings?.thumbnailWorkerThreads ?? 4,
     imageCacheSize: appSettings?.imageCacheSize ?? 5,
     rawPreprocessingColorNr: appSettings?.rawPreprocessingColorNr ?? 0.5,
-    rawPreprocessingSharpening: appSettings?.rawPreprocessingSharpening ?? 0.35,
+    captureSharpening: appSettings?.captureSharpening ?? 100,
     applyPreprocessingToNonRaws: appSettings?.applyPreprocessingToNonRaws ?? false,
     useAppleRaw9: appSettings?.useAppleRaw9 ?? false,
     removeHotPixels: appSettings?.removeHotPixels ?? true,
@@ -856,16 +857,6 @@ export default function SettingsPanel({
       { value: 'auto', label: t('settings.processing.rawDecodingOptions.auto') },
       { value: 'gpu', label: t('settings.processing.rawDecodingOptions.gpu') },
       { value: 'cpu', label: t('settings.processing.rawDecodingOptions.cpu') },
-    ],
-    [t],
-  );
-
-  const linearRawOptions = useMemo<OptionItem<string>[]>(
-    () => [
-      { value: 'auto', label: t('settings.processing.preprocessing.linearOptions.auto') },
-      { value: 'gamma', label: t('settings.processing.preprocessing.linearOptions.gamma') },
-      { value: 'skip_calib', label: t('settings.processing.preprocessing.linearOptions.skip_calib') },
-      { value: 'gamma_skip_calib', label: t('settings.processing.preprocessing.linearOptions.gamma_skip_calib') },
     ],
     [t],
   );
@@ -940,7 +931,7 @@ export default function SettingsPanel({
       thumbnailWorkerThreads: appSettings?.thumbnailWorkerThreads ?? 4,
       imageCacheSize: appSettings?.imageCacheSize ?? 5,
       rawPreprocessingColorNr: appSettings?.rawPreprocessingColorNr ?? 0.5,
-      rawPreprocessingSharpening: appSettings?.rawPreprocessingSharpening ?? 0.35,
+      captureSharpening: appSettings?.captureSharpening ?? 100,
       applyPreprocessingToNonRaws: appSettings?.applyPreprocessingToNonRaws ?? false,
       useAppleRaw9: appSettings?.useAppleRaw9 ?? false,
       removeHotPixels: appSettings?.removeHotPixels ?? true,
@@ -967,7 +958,7 @@ export default function SettingsPanel({
       if (
         key === 'rawHighlightCompression' ||
         key === 'rawPreprocessingColorNr' ||
-        key === 'rawPreprocessingSharpening' ||
+        key === 'captureSharpening' ||
         key === 'applyPreprocessingToNonRaws' ||
         key === 'useAppleRaw9' ||
         key === 'removeHotPixels'
@@ -2474,18 +2465,18 @@ export default function SettingsPanel({
                       </SettingItem>
 
                       <SettingItem
-                        label={t('settings.processing.preprocessing.sharpening')}
-                        description={t('settings.processing.preprocessing.sharpeningDesc')}
+                        label={t('settings.processing.preprocessing.captureSharpening')}
+                        description={t('settings.processing.preprocessing.captureSharpeningDesc')}
                       >
                         <Slider
                           label={t('settings.tagging.amount')}
                           min={0}
-                          max={1.0}
-                          step={0.05}
-                          value={processingSettings.rawPreprocessingSharpening}
-                          defaultValue={0.35}
+                          max={100}
+                          step={1}
+                          value={processingSettings.captureSharpening}
+                          defaultValue={100}
                           onChange={(e: any) =>
-                            handleProcessingSettingChange('rawPreprocessingSharpening', parseFloat(e.target.value))
+                            handleProcessingSettingChange('captureSharpening', Number(e.target.value))
                           }
                           fillOrigin="min"
                         />
@@ -2516,18 +2507,6 @@ export default function SettingsPanel({
                           />
                         </SettingItem>
                       )}
-
-                      <SettingItem
-                        label={t('settings.processing.preprocessing.linearRaw')}
-                        description={t('settings.processing.preprocessing.linearRawDesc')}
-                      >
-                        <Dropdown
-                          onChange={(value: any) => onSettingsChange({ ...appSettings, linearRawMode: value })}
-                          options={linearRawOptions}
-                          value={appSettings?.linearRawMode || 'auto'}
-                          triggerClassName="bg-bg-primary"
-                        />
-                      </SettingItem>
 
                       <div className="space-y-4">
                         <SettingItem

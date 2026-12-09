@@ -1,3 +1,4 @@
+use crate::adjustments::capture_sharpening::Capture;
 use crate::app::settings::{AppSettings, load_settings};
 use crate::app::state::{AppState, LoadedImage, PreviewTarget};
 use crate::decode::avif::ContainerColor;
@@ -120,12 +121,38 @@ fn prepare_reduced_base_image<'a>(
     path: &str,
     adjustments: &Value,
 ) -> Result<Cow<'a, DynamicImage>> {
-    // The order is fixed, whenever each tool was switched on: the developed picture, its denoise, then
-    // what the picture is made of (negative conversion, skin renewal, brushed repairs), and the upscaler
-    // or Superfocus after all of those, as a retoucher repairs first and resizes and sharpens last.
-    let denoised = crate::ai::denoise::apply_ai_denoise(base_image, path, adjustments);
+    // The order is fixed, whenever each tool was switched on: the developed picture with its camera shake
+    // reduced, or else capture sharpened (the AI denoise and RapidRes are trained on that input), its
+    // denoise, then what the picture is made of (negative conversion, skin renewal, brushed repairs), and
+    // the upscaler or Superfocus after all of those, as a retoucher repairs first and resizes last.
+    let (input, steadied) =
+        match crate::ai::shake_reduction::apply_shake_reduction(base_image, path, adjustments) {
+            Cow::Borrowed(base) => (Cow::Borrowed(base), false),
+            steadied => (steadied, true),
+        };
+    match crate::adjustments::capture_sharpening::apply(input, path, steadied) {
+        Cow::Borrowed(base) => prepare_from(base, full_dims, path, adjustments),
+        Cow::Owned(prepared) => {
+            let staged = match prepare_from(&prepared, full_dims, path, adjustments)? {
+                Cow::Owned(image) => Some(image),
+                Cow::Borrowed(_) => None,
+            };
+            Ok(Cow::Owned(staged.unwrap_or(prepared)))
+        }
+    }
+}
+
+/// The AI bases (denoise, then the upscaler) and the content steps, from the developed picture or from it
+/// with its camera shake reduced.
+fn prepare_from<'a>(
+    base: &'a DynamicImage,
+    full_dims: (u32, u32),
+    path: &str,
+    adjustments: &Value,
+) -> Result<Cow<'a, DynamicImage>> {
+    let denoised = crate::ai::denoise::apply_ai_denoise(base, path, adjustments);
     let (upscaled, content_done) =
-        crate::ai::upscale::apply_ai_upscale(base_image, denoised, path, adjustments);
+        crate::ai::upscale::apply_ai_upscale(base, denoised, path, adjustments);
     if content_done {
         return Ok(upscaled);
     }
@@ -189,13 +216,36 @@ pub fn load_base_image_from_bytes(
     settings: &AppSettings,
     cancel_token: Option<(Arc<AtomicUsize>, usize)>,
 ) -> Result<DynamicImage> {
+    let (image, capture) = decode_base_image(
+        bytes,
+        path_for_ext_check,
+        use_fast_raw_dev,
+        settings,
+        cancel_token,
+    )?;
+    if !use_fast_raw_dev {
+        crate::adjustments::capture_sharpening::remember(
+            path_for_ext_check,
+            image.dimensions(),
+            capture,
+            settings,
+        );
+    }
+    Ok(image)
+}
+
+fn decode_base_image(
+    bytes: &[u8],
+    path_for_ext_check: &str,
+    use_fast_raw_dev: bool,
+    settings: &AppSettings,
+    cancel_token: Option<(Arc<AtomicUsize>, usize)>,
+) -> Result<(DynamicImage, Option<Capture>)> {
     let highlight_compression = settings.raw_highlight_compression.unwrap_or(2.5);
-    let linear_mode = settings.linear_raw_mode.clone();
     let color_nr_amount = settings
         .raw_preprocessing_color_nr
         .unwrap_or(0.5)
         .clamp(0.0, 1.0);
-    let sharpening_amount = settings.raw_preprocessing_sharpening.unwrap_or(0.35);
     let apply_to_non_raws = settings.apply_preprocessing_to_non_raws.unwrap_or(false);
     let remove_hot_pixels = settings.remove_hot_pixels.unwrap_or(true);
 
@@ -224,7 +274,7 @@ pub fn load_base_image_from_bytes(
         match crate::decode::apple_raw::develop_raw9(bytes, path_for_ext_check) {
             Ok(image) => {
                 record_embedded_preview(false);
-                return Ok(image);
+                return Ok((image, None));
             }
             Err(e) => log::warn!(
                 "Apple RAW 9 unavailable for '{}', falling back to rawler: {}",
@@ -241,27 +291,24 @@ pub fn load_base_image_from_bytes(
             crate::integrations::dxo::existing_denoised(&parse_virtual_path(path_for_ext_check).0)
         && let Ok(dng_bytes) = fs::read(&denoised)
     {
-        let dng_linear_mode = linear_mode.clone();
         let dng_cancel_token = cancel_token.clone();
         match panic::catch_unwind(move || {
             crate::decode::raw_processing::develop_raw_image(
                 &dng_bytes,
                 use_fast_raw_dev,
                 highlight_compression,
-                dng_linear_mode,
                 color_nr_amount,
-                sharpening_amount,
                 remove_hot_pixels,
                 dng_cancel_token,
             )
         }) {
-            Ok(Ok(image)) => {
+            Ok(Ok((image, capture))) => {
                 log::info!(
                     "Developing '{}' from its DxO denoised DNG",
                     path_for_ext_check
                 );
                 record_embedded_preview(false);
-                return Ok(image);
+                return Ok((image, Some(capture)));
             }
             _ => log::warn!(
                 "The DxO denoised DNG of '{}' could not be developed, using the raw",
@@ -271,23 +318,20 @@ pub fn load_base_image_from_bytes(
     }
 
     if is_raw_file(path_for_ext_check) {
-        let he_linear_mode = linear_mode.clone();
         let he_cancel_token = cancel_token.clone();
         match panic::catch_unwind(move || {
             crate::decode::raw_processing::develop_raw_image(
                 bytes,
                 use_fast_raw_dev,
                 highlight_compression,
-                linear_mode,
                 color_nr_amount,
-                sharpening_amount,
                 remove_hot_pixels,
                 cancel_token,
             )
         }) {
-            Ok(Ok(image)) => {
+            Ok(Ok((image, capture))) => {
                 record_embedded_preview(false);
-                Ok(image)
+                Ok((image, Some(capture)))
             }
             Ok(Err(e)) => {
                 let classified = classify_raw_develop_error(path_for_ext_check, e);
@@ -302,15 +346,13 @@ pub fn load_base_image_from_bytes(
                         settings.dng_converter_path.as_deref(),
                         use_fast_raw_dev,
                         highlight_compression,
-                        he_linear_mode,
                         color_nr_amount,
-                        sharpening_amount,
                         remove_hot_pixels,
                         he_cancel_token,
                     ) {
-                        Ok(image) => {
+                        Ok((image, capture)) => {
                             record_embedded_preview(false);
-                            return Ok(image);
+                            return Ok((image, Some(capture)));
                         }
                         Err(e) => log::warn!(
                             "DNG conversion unavailable for '{}': {}",
@@ -327,12 +369,14 @@ pub fn load_base_image_from_bytes(
                 );
                 embedded_preview_instead(bytes, path_for_ext_check)
                     .inspect(|_| record_embedded_preview(true))
+                    .map(|image| (image, None))
                     .ok_or(classified)
             }
             Err(_) => {
                 log::error!("Panic while processing RAW file: {}", path_for_ext_check);
                 embedded_preview_instead(bytes, path_for_ext_check)
                     .inspect(|_| record_embedded_preview(true))
+                    .map(|image| (image, None))
                     .ok_or_else(|| anyhow!("Failed to process RAW file: {}", path_for_ext_check))
             }
         }
@@ -341,11 +385,12 @@ pub fn load_base_image_from_bytes(
         if let Some(peak) = linear_peak {
             crate::decode::as_shot::record_source_peak(path_for_ext_check, peak);
         }
-        Ok(if apply_to_non_raws && !use_fast_raw_dev {
-            crate::decode::develop::enhance(image, color_nr_amount, sharpening_amount)
+        let image = if apply_to_non_raws && !use_fast_raw_dev {
+            crate::decode::develop::enhance(image, color_nr_amount)
         } else {
             image
-        })
+        };
+        Ok((image, None))
     }
 }
 
@@ -355,12 +400,10 @@ fn develop_he_nef_via_dng(
     configured_converter: Option<&str>,
     use_fast_raw_dev: bool,
     highlight_compression: f32,
-    linear_mode: String,
     color_nr_amount: f32,
-    sharpening_amount: f32,
     remove_hot_pixels: bool,
     cancel_token: Option<(Arc<AtomicUsize>, usize)>,
-) -> Result<DynamicImage> {
+) -> Result<(DynamicImage, Capture)> {
     let source = parse_virtual_path(path).0;
     let source = source.to_string_lossy();
     let dng_path = crate::decode::dng_converter::dng_for_he_nef(configured_converter, &source)?;
@@ -371,9 +414,7 @@ fn develop_he_nef_via_dng(
             &dng_bytes,
             use_fast_raw_dev,
             highlight_compression,
-            linear_mode,
             color_nr_amount,
-            sharpening_amount,
             remove_hot_pixels,
             cancel_token,
         )
@@ -494,16 +535,12 @@ fn largest_tiff_jpeg_preview(buf: &[u8]) -> Option<DynamicImage> {
 pub fn tiff_embedded_preview(bytes: &[u8]) -> Option<DynamicImage> {
     let img = largest_tiff_jpeg_preview(bytes)?;
 
-    let orientation = exif_processing::read_exif(bytes).and_then(|exif| {
-        exif.get_field(Tag::Orientation, exif::In::PRIMARY)?
-            .value
-            .get_uint(0)
-    });
-
-    Some(match orientation {
-        Some(o) if o > 1 => apply_orientation(img, Orientation::from_u16(o as u16)),
-        _ => img,
-    })
+    Some(
+        match exif_orientation(exif_processing::read_exif(bytes).as_ref()) {
+            Some(orientation) => apply_orientation(img, orientation),
+            None => img,
+        },
+    )
 }
 
 fn embedded_preview_fallback(bytes: &[u8]) -> Option<DynamicImage> {
@@ -661,7 +698,7 @@ fn exif_orientation(exif: Option<&exif::Exif>) -> Option<Orientation> {
             .value
             .get_uint(0)
     })
-    .map(|orientation| Orientation::from_u16(orientation as u16))
+    .and_then(|orientation| Orientation::from_u16(orientation as u16))
 }
 
 fn source_profile(icc: Option<Vec<u8>>, exif: Option<&exif::Exif>) -> Option<ColorProfile> {

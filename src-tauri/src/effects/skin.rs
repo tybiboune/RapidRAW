@@ -1173,13 +1173,12 @@ mod tests {
                 &bytes,
                 false,
                 settings.raw_highlight_compression.unwrap_or(2.5),
-                settings.linear_raw_mode.clone(),
                 settings.raw_preprocessing_color_nr.unwrap_or(0.5),
-                settings.raw_preprocessing_sharpening.unwrap_or(0.35),
                 settings.remove_hot_pixels.unwrap_or(true),
                 None,
             )
             .unwrap()
+            .0
         } else {
             image::load_from_memory(&bytes).unwrap()
         };

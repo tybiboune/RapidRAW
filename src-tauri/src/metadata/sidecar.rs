@@ -104,6 +104,7 @@ pub fn is_image_edited(
         ("noiseReduction", "aiDenoiseEnabled"),
         ("superResolution", "aiUpscaleEnabled"),
         ("superfocus", "superfocusEnabled"),
+        ("shakeReduction", "shakeReductionEnabled"),
         ("negativeConversion", "negativeConversionEnabled"),
         ("lensBlur", "lensBlurEnabled"),
         ("relight", "relightEnabled"),

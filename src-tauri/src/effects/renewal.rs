@@ -706,7 +706,9 @@ fn round_spots(y: &Plane, sigma: f32, s_detail: f32) -> Plane {
                 let dxx = at(x + 1, yy) + at(x - 1, yy) - 2.0 * c;
                 let dyy = at(x, yy + 1) + at(x, yy - 1) - 2.0 * c;
                 let dxy = 0.25
-                    * (at(x + 1, yy + 1) + at(x - 1, yy - 1) - at(x + 1, yy - 1) - at(x - 1, yy + 1));
+                    * (at(x + 1, yy + 1) + at(x - 1, yy - 1)
+                        - at(x + 1, yy - 1)
+                        - at(x - 1, yy + 1));
                 let mean = 0.5 * (dxx + dyy);
                 let spread = (0.25 * (dxx - dyy).powi(2) + dxy * dxy).sqrt();
                 let (l1, l2) = (mean + spread, mean - spread);
@@ -783,10 +785,7 @@ fn tame_fine_detail(layer: &mut Layer, image: &Rgb32FImage, k: usize, is_raw: bo
             v: lin.par_iter().map(|&v| to_gamma(v)).collect(),
         };
         let fine = g.zip(&gauss(&g, 0.5 * k as f32), |a, b| a - b);
-        let clip = DETAIL_CLIP
-            * mean_where(&fine.map(|d| d * d), &skin)
-                .sqrt()
-                .max(1e-5);
+        let clip = DETAIL_CLIP * mean_where(&fine.map(|d| d * d), &skin).sqrt().max(1e-5);
         layer
             .delta
             .par_chunks_mut(3)
@@ -1437,7 +1436,13 @@ mod tests {
             (seed >> 8) as f32 / (1u32 << 24) as f32
         };
         let bumps: Vec<(f32, f32, f32)> = (0..110)
-            .map(|_| (135.0 + 100.0 * next(), 5.0 + 100.0 * next(), 1.2 + 0.8 * next()))
+            .map(|_| {
+                (
+                    135.0 + 100.0 * next(),
+                    5.0 + 100.0 * next(),
+                    1.2 + 0.8 * next(),
+                )
+            })
             .collect();
         let y = Plane {
             w,
