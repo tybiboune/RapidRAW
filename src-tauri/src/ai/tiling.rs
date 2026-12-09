@@ -356,6 +356,15 @@ pub fn run_rawforge_denoise(
     Ok(DynamicImage::ImageRgb32F(out))
 }
 
+pub fn run_ai_shake_reduction(
+    rgb_img: &Rgb32FImage,
+    session: &Mutex<Session>,
+    on_progress: &dyn Fn(f32),
+) -> Result<Rgb32FImage> {
+    let infer = |tile| run_named(session, tile, SHAKE_REDUCTION_OUTPUT);
+    run_tiled(rgb_img, &infer, SHAKE_REDUCTION_TILE, 1, on_progress)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,13 +455,4 @@ mod tests {
             assert!(worst < 1e-4, "{cs} px tiles changed the picture by {worst}");
         }
     }
-}
-
-pub fn run_ai_shake_reduction(
-    rgb_img: &Rgb32FImage,
-    session: &Mutex<Session>,
-    on_progress: &dyn Fn(f32),
-) -> Result<Rgb32FImage> {
-    let infer = |tile| run_named(session, tile, SHAKE_REDUCTION_OUTPUT);
-    run_tiled(rgb_img, &infer, SHAKE_REDUCTION_TILE, 1, on_progress)
 }
