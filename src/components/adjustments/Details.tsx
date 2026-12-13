@@ -419,14 +419,14 @@ function DetailsPanel({
                 <Slider
                   resetKey="superfocusAmount"
                   label={t('adjustments.details.superfocusAmount')}
-                  max={100}
+                  max={300}
                   min={0}
-                  defaultValue={100}
+                  defaultValue={150}
                   onChange={(e: SliderChangeEvent) =>
                     handleAdjustmentChange(DetailsAdjustment.SuperfocusAmount, String(e.target.value))
                   }
                   step={1}
-                  value={adjustments.superfocusAmount ?? 100}
+                  value={adjustments.superfocusAmount ?? 150}
                   onDragStateChange={onDragStateChange}
                   fillOrigin="min"
                 />

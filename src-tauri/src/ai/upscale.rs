@@ -74,8 +74,36 @@ fn superfocus(adjustments: &serde_json::Value) -> bool {
     !enlarges(adjustments) && is_effect_enabled(adjustments, "superfocus", "superfocusEnabled")
 }
 
+/// How far Superfocus may be pushed: three times what the network changed.
+const SUPERFOCUS_MAX_AMOUNT: f32 = 3.0;
+
 fn superfocus_amount(adjustments: &serde_json::Value) -> f32 {
-    (adjustments["superfocusAmount"].as_f64().unwrap_or(100.0) as f32 / 100.0).clamp(0.0, 1.0)
+    (adjustments["superfocusAmount"].as_f64().unwrap_or(100.0) as f32 / 100.0)
+        .clamp(0.0, SUPERFOCUS_MAX_AMOUNT)
+}
+
+/// Lays Superfocus' result `out` over the picture it was made from, `before`.
+///
+/// Up to 100 % it is a blend between the two. Above it the change the network made is carried further,
+/// in brightness only: a change laid on again in colour would put a fringe round every edge, which is
+/// what pushing it channel by channel does.
+fn blend_superfocus(before: &[f32], out: &mut [f32], amount: f32) {
+    if amount < 1.0 {
+        out.par_iter_mut()
+            .zip(before.par_iter())
+            .for_each(|(v, &b)| *v = b + (*v - b) * amount);
+    } else if amount > 1.0 {
+        let more = amount - 1.0;
+        out.par_chunks_exact_mut(3)
+            .zip(before.par_chunks_exact(3))
+            .for_each(|(px, b)| {
+                let change =
+                    0.2126 * (px[0] - b[0]) + 0.7152 * (px[1] - b[1]) + 0.0722 * (px[2] - b[2]);
+                for v in px.iter_mut() {
+                    *v = (*v + change * more).max(0.0);
+                }
+            });
+    }
 }
 
 /// How many times larger the picture comes out: one for Superfocus, which keeps its size.
@@ -694,11 +722,9 @@ pub fn apply_ai_upscale<'a>(
     };
     if plan.keep_size {
         let amount = superfocus_amount(adjustments);
-        if amount < 1.0 {
+        if amount != 1.0 {
             let before = source_image.to_rgb32f();
-            out.par_iter_mut()
-                .zip(before.as_raw().par_iter())
-                .for_each(|(v, &b)| *v = b + (*v - b) * amount);
+            blend_superfocus(before.as_raw(), &mut out, amount);
         }
         return (Cow::Owned(DynamicImage::ImageRgb32F(out)), content_done);
     }
@@ -1088,7 +1114,7 @@ mod tests {
             Err(_) => sharp,
         };
         let save = |name: &str, img: &Rgb32FImage| {
-            if let Ok(dir) = std::env::var("OUT_DIR") {
+            if let Ok(dir) = std::env::var("SF_OUT_DIR") {
                 let mut srgb = img.clone();
                 srgb.par_iter_mut()
                     .for_each(|v| *v = v.clamp(0.0, 1.0).powf(1.0 / 2.2));
@@ -1150,11 +1176,9 @@ mod tests {
             let tag: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
             save(&format!("1_{tag}"), &out);
             // the change the network makes, laid on again k times: what a stronger Amount would give
-            for k in [2.0f32, 3.0] {
+            for k in [1.5f32, 2.0, 3.0] {
                 let mut more = out.clone();
-                more.par_iter_mut()
-                    .zip(input.as_raw().par_iter())
-                    .for_each(|(v, &b)| *v = b + (*v - b) * k);
+                blend_superfocus(input.as_raw(), &mut more, k);
                 println!(
                     "{:26} sharpness {:.5}  change from input {:.5}",
                     format!("  {name} x{k}"),
@@ -1168,6 +1192,45 @@ mod tests {
 
     // An "upscaler" that only enlarges, standing in for the network: brought back down, the picture
     // has to come out as it went in, with nothing to see where one band meets the next.
+    #[test]
+    fn superfocus_amount_blends_below_100_and_carries_the_change_further_above() {
+        let before = [0.5f32, 0.5, 0.5, 0.2, 0.4, 0.6];
+        let result = [0.6f32, 0.6, 0.6, 0.2, 0.4, 0.6];
+        let run = |amount: f32| {
+            let mut out = result;
+            blend_superfocus(&before, &mut out, amount);
+            out
+        };
+        // 0 % is the picture, 100 % the network's result, as before
+        assert_eq!(run(0.0), before);
+        assert_eq!(run(1.0), result);
+        let half = run(0.5);
+        assert!((half[0] - 0.55).abs() < 1e-6 && half[3] == 0.2);
+        // 200 %: a grey that got 0.1 brighter gets another 0.1, and nothing changes where nothing changed
+        let more = run(2.0);
+        assert!((more[0] - 0.7).abs() < 1e-5 && (more[2] - 0.7).abs() < 1e-5);
+        assert_eq!(&more[3..], &result[3..]);
+        // colour: a change that is all in one channel is carried as brightness, not as that colour
+        let mut red = [0.6f32, 0.5, 0.5];
+        blend_superfocus(&[0.5, 0.5, 0.5], &mut red, 3.0);
+        let brighter = 0.2126 * 0.1 * 2.0;
+        assert!((red[1] - (0.5 + brighter)).abs() < 1e-5);
+        assert!(
+            (red[0] - red[1] - 0.1).abs() < 1e-5,
+            "the red stays 0.1 above the others"
+        );
+    }
+
+    #[test]
+    fn superfocus_amount_is_read_up_to_three_times() {
+        let amount = |v: f64| superfocus_amount(&json!({ "superfocusAmount": v }));
+        assert_eq!(amount(100.0), 1.0);
+        assert_eq!(amount(250.0), 2.5);
+        assert_eq!(amount(900.0), 3.0);
+        assert_eq!(amount(-5.0), 0.0);
+        assert_eq!(superfocus_amount(&json!({})), 1.0);
+    }
+
     #[test]
     fn superfocus_bands_meet_without_a_seam() {
         let input = picture(97, 3 * SUPERFOCUS_BAND + 41);
