@@ -1067,7 +1067,38 @@ mod tests {
             image::Rgb([v, v * 0.9, v * 0.8])
         });
         sharp = imageops::blur(&sharp, 1.4);
-        let input = sharp;
+        // SHARP_IMAGE: a real photograph instead (a 640x448 piece of it, sRGB turned to linear light)
+        let input = match std::env::var("SHARP_IMAGE") {
+            Ok(path) => {
+                let photo = image::open(path).unwrap().to_rgb32f();
+                let (x0, y0) = (
+                    std::env::var("CROP_X")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0),
+                    std::env::var("CROP_Y")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0),
+                );
+                let mut piece = imageops::crop_imm(&photo, x0, y0, w, h).to_image();
+                piece.par_iter_mut().for_each(|v| *v = v.powf(2.2));
+                piece
+            }
+            Err(_) => sharp,
+        };
+        let save = |name: &str, img: &Rgb32FImage| {
+            if let Ok(dir) = std::env::var("OUT_DIR") {
+                let mut srgb = img.clone();
+                srgb.par_iter_mut()
+                    .for_each(|v| *v = v.clamp(0.0, 1.0).powf(1.0 / 2.2));
+                DynamicImage::ImageRgb32F(srgb)
+                    .to_rgb8()
+                    .save(format!("{dir}/{name}.png"))
+                    .unwrap();
+            }
+        };
+        save("0_input", &input);
 
         let lum = |img: &Rgb32FImage| -> Vec<f32> {
             img.pixels()
@@ -1116,6 +1147,22 @@ mod tests {
                 lap(&out),
                 diff(&out, &input)
             );
+            let tag: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
+            save(&format!("1_{tag}"), &out);
+            // the change the network makes, laid on again k times: what a stronger Amount would give
+            for k in [2.0f32, 3.0] {
+                let mut more = out.clone();
+                more.par_iter_mut()
+                    .zip(input.as_raw().par_iter())
+                    .for_each(|(v, &b)| *v = b + (*v - b) * k);
+                println!(
+                    "{:26} sharpness {:.5}  change from input {:.5}",
+                    format!("  {name} x{k}"),
+                    lap(&more),
+                    diff(&more, &input)
+                );
+                save(&format!("2_{tag}_x{k}"), &more);
+            }
         }
     }
 
