@@ -1,6 +1,6 @@
 use crate::adjustments::capture_sharpening::Capture;
 use crate::decode::as_shot::AsShot;
-use crate::decode::demosaic::{Mosaic, black_levels};
+use crate::decode::demosaic::{Mosaic, active_domain, black_levels};
 use crate::decode::develop::{self, Camera, Finish};
 use crate::decode::hot_pixels::repair_hot_pixels;
 use crate::decode::white_balance::WhiteBalance;
@@ -11,7 +11,7 @@ use glam::Vec3;
 use image::{DynamicImage, ImageBuffer, Rgb};
 use rawler::{
     decoders::{Decoder, Orientation, RawDecodeParams},
-    dng::opcodes::OpcodeStage,
+    dng::opcodes::{Opcode, OpcodeStage},
     imgop::{
         Dim2, Point, Rect, matrix::FlatMatrix, raw::apply_linearization_table, xyz::Illuminant,
     },
@@ -461,6 +461,65 @@ fn crop_rows(data: &[[f32; 3]], stride: usize, crop: Rect) -> Cow<'_, [[f32; 3]]
             .flat_map_iter(|row| row[crop.p.x..crop.p.x + crop.d.w].iter().copied())
             .collect(),
     )
+}
+
+fn mosaic_crop(raw_image: &RawImage, domain: Rect) -> Rect {
+    let crop = default_crop(
+        raw_image.crop_area,
+        raw_image.active_area,
+        raw_image.dim(),
+        domain.d,
+    );
+    Rect::new(
+        Point::new(domain.p.x + crop.p.x, domain.p.y + crop.p.y),
+        crop.d,
+    )
+}
+
+fn developed_crop(raw_image: &RawImage) -> Option<Rect> {
+    Some(match raw_image.photometric {
+        RawPhotometricInterpretation::Cfa(_) => mosaic_crop(raw_image, active_domain(raw_image, 64)?),
+        _ => linear_crop(raw_image),
+    })
+}
+
+pub struct EmbeddedLens {
+    pub opcodes: Vec<Opcode>,
+    pub stage: Dim2,
+    pub crop: Rect,
+    pub orientation: Orientation,
+    pub camera: [[f32; 3]; 3],
+}
+
+pub fn embedded_lens(file_bytes: &[u8]) -> Option<EmbeddedLens> {
+    let source = RawSource::new_from_slice(file_bytes);
+    let decoder = rawler::get_decoder(&source).ok()?;
+    let mut raw_image = decoder
+        .raw_image(&source, &RawDecodeParams::default(), true)
+        .ok()?;
+    let opcodes = raw_image
+        .take_opcode_list(OpcodeStage::List3)?
+        .opcodes()
+        .to_vec();
+    let stage = raw_image
+        .active_area
+        .unwrap_or(Rect::new(Point::zero(), raw_image.dim()));
+    let crop = developed_crop(&raw_image)?;
+    Some(EmbeddedLens {
+        opcodes,
+        stage: stage.d,
+        crop: Rect::new(
+            Point::new(
+                crop.p.x.saturating_sub(stage.p.x),
+                crop.p.y.saturating_sub(stage.p.y),
+            ),
+            crop.d,
+        ),
+        orientation: metadata_orientation(decoder.as_ref(), &source).ok()?,
+        camera: CameraToWorking::new(&raw_image)?
+            .matrix
+            .map(|row| [row[0], row[1], row[2]]),
+    })
 }
 
 fn default_crop(
