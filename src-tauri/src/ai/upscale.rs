@@ -25,6 +25,9 @@ const SUPERFOCUS_TAG: &str = "-superfocus-v1";
 /// would be about 5 GB whole.
 const SUPERFOCUS_BAND: u32 = 256;
 const SUPERFOCUS_MARGIN: u32 = 16;
+/// Whether RapidRes' result has what it took out of the picture put back (grain, faint detail). For an
+/// enlargement it does; for Superfocus that put-back is exactly what undoes the sharpening.
+const SUPERFOCUS_KEEPS_DETAIL: bool = true;
 const GAMMA: f32 = 2.2;
 const DETAIL_GAIN: f32 = 1.5;
 const DETAIL_NOISE_FLOOR: f32 = 2.0;
@@ -730,6 +733,7 @@ fn run_upscaler(
     input: &Rgb32FImage,
     session: &Session,
     factor: u32,
+    restore_detail: bool,
     on_progress: &(dyn Fn(f32) + Sync),
 ) -> Result<Rgb32FImage, String> {
     let (w, h) = input.dimensions();
@@ -755,7 +759,7 @@ fn run_upscaler(
     // RapidRes (two times): what the model took out at the input's own size - grain, faint detail, and
     // highlights above 1 - is put back. The four-times RealPLKSR is another network: only its highlights
     // above 1 are, as before.
-    let residual: Vec<f32> = if factor == 2 {
+    let residual: Vec<f32> = if factor == 2 && restore_detail {
         let mut residual = shake_reduction::halve(&output).into_raw();
         residual
             .par_iter_mut()
@@ -789,7 +793,7 @@ fn run_superfocus(
     on_progress: &(dyn Fn(f32) + Sync),
 ) -> Result<Rgb32FImage, String> {
     superfocus_bands(input, on_progress, &|piece, progress| {
-        run_upscaler(piece, session, factor, progress)
+        run_upscaler(piece, session, factor, SUPERFOCUS_KEEPS_DETAIL, progress)
     })
 }
 
@@ -836,7 +840,7 @@ fn run(
     if plan.keep_size {
         run_superfocus(input, session, plan.factor, on_progress)
     } else {
-        run_upscaler(input, session, plan.factor, on_progress)
+        run_upscaler(input, session, plan.factor, true, on_progress)
     }
 }
 
@@ -1020,6 +1024,99 @@ mod tests {
             let v = 0.5 + 0.3 * ((x as f32 * 0.37).sin() * (y as f32 * 0.23).cos());
             image::Rgb([v, v * 0.8, v * 0.6])
         })
+    }
+
+    // Not a unit test: runs the real networks on a soft synthetic picture and prints how much sharper each
+    // way of making Superfocus comes out. MODEL_X2 and MODEL_X4 name the model files, ORT_DYLIB_PATH the
+    // onnxruntime library. `cargo test --lib superfocus_measure -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn superfocus_measure() {
+        let (Ok(x2), Ok(x4)) = (std::env::var("MODEL_X2"), std::env::var("MODEL_X4")) else {
+            panic!("set MODEL_X2 and MODEL_X4");
+        };
+        let _ = ort::init().commit();
+        let make = |path: &str, dims: &[(&str, i64)]| -> Session {
+            let mut b = ort::session::Session::builder().unwrap();
+            for &(name, v) in dims {
+                b = b.with_dimension_override(name, v).unwrap();
+            }
+            Arc::new(Mutex::new(b.commit_from_file(path).unwrap()))
+        };
+        let tile = crate::ai::tiling::UPSCALE_TILE_SIZE as i64;
+        let s2 = make(&x2, &[("h", tile), ("w", tile)]);
+        let s4 = make(&x4, &[]);
+
+        // a soft picture: edges, stripes and speckle, blurred the way a missed focus blurs
+        let (w, h) = (640u32, 448u32);
+        let mut sharp = Rgb32FImage::from_fn(w, h, |x, y| {
+            let (fx, fy) = (x as f32, y as f32);
+            let mut v = 0.35 + 0.25 * (fx / w as f32);
+            if ((fx - 220.0).powi(2) + (fy - 200.0).powi(2)).sqrt() < 90.0 {
+                v += 0.3;
+            }
+            if x > 400 && (x / 6) % 2 == 0 && y > 80 && y < 340 {
+                v += 0.25;
+            }
+            if (y / 9) % 2 == 0 && x < 140 && y > 250 {
+                v -= 0.2;
+            }
+            let n = ((x.wrapping_mul(374761393) ^ y.wrapping_mul(668265263)) >> 7 & 0xff) as f32
+                / 255.0;
+            v += (n - 0.5) * 0.03;
+            image::Rgb([v, v * 0.9, v * 0.8])
+        });
+        sharp = imageops::blur(&sharp, 1.4);
+        let input = sharp;
+
+        let lum = |img: &Rgb32FImage| -> Vec<f32> {
+            img.pixels()
+                .map(|p| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2])
+                .collect()
+        };
+        // mean absolute Laplacian: how much fine contrast the picture carries
+        let lap = |img: &Rgb32FImage| -> f32 {
+            let l = lum(img);
+            let (w, h) = (img.width() as usize, img.height() as usize);
+            let mut sum = 0.0;
+            for y in 1..h - 1 {
+                for x in 1..w - 1 {
+                    let c = l[y * w + x];
+                    sum += (l[y * w + x - 1]
+                        + l[y * w + x + 1]
+                        + l[(y - 1) * w + x]
+                        + l[(y + 1) * w + x]
+                        - 4.0 * c)
+                        .abs();
+                }
+            }
+            sum / ((w - 2) * (h - 2)) as f32
+        };
+        let diff = |a: &Rgb32FImage, b: &Rgb32FImage| -> f32 {
+            a.as_raw()
+                .iter()
+                .zip(b.as_raw())
+                .map(|(x, y)| (x - y).abs())
+                .sum::<f32>()
+                / a.as_raw().len() as f32
+        };
+        let noprog = |_p: f32| {};
+        println!("input                      sharpness {:.5}", lap(&input));
+        for (name, session, factor, keep) in [
+            ("x2 as it is (put back)", &s2, 2u32, true),
+            ("x2 without the put-back", &s2, 2u32, false),
+            ("x4 RealPLKSR", &s4, 4u32, false),
+        ] {
+            let out = superfocus_bands(&input, &noprog, &|piece, p| {
+                run_upscaler(piece, session, factor, keep, p)
+            })
+            .unwrap();
+            println!(
+                "{name:26} sharpness {:.5}  change from input {:.5}",
+                lap(&out),
+                diff(&out, &input)
+            );
+        }
     }
 
     // An "upscaler" that only enlarges, standing in for the network: brought back down, the picture
