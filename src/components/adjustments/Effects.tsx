@@ -266,7 +266,7 @@ function EffectsPanel({
     setIsGeneratingFaceMap(true);
     try {
       // the face skin, and the two maps that say where a face folds and where it shades under the eyes
-      const maps: { faceMap: string; linesMap: string; underEyeMap: string } = await invoke(
+      const maps: { faceMap: string; linesMap: string; underEyeMap: string; eyeMap: string } = await invoke(
         'generate_full_image_face_map',
         {
           jsAdjustments: adjustments,
@@ -279,6 +279,7 @@ function EffectsPanel({
         skinFaceMap: maps.faceMap,
         skinLinesMap: maps.linesMap,
         skinUnderEyeMap: maps.underEyeMap,
+        skinEyeMap: maps.eyeMap,
       }));
     } catch (e) {
       toast.error(`Failed to find a face: ${e}`);
@@ -392,7 +393,7 @@ function EffectsPanel({
     if (!enabled) setEditor({ skinMapView: 0 });
     handleAdjustmentChange(Effect.SkinEnabled, enabled);
     // an edit saved before the lines and under-eye maps existed has a face map but not those
-    if (enabled && (!adjustments.skinFaceMap || !adjustments.skinLinesMap)) {
+    if (enabled && (!adjustments.skinFaceMap || !adjustments.skinLinesMap || !adjustments.skinEyeMap)) {
       handleGenerateFaceMap();
     }
   };
@@ -1131,6 +1132,45 @@ function EffectsPanel({
                         value={adjustments.skinUnderEye ?? 0}
                         onDragStateChange={onDragStateChange}
                       />
+
+                      <Slider
+                        resetKey="skinEyeSharpen"
+                        label={t('adjustments.effects.skinEyeSharpen')}
+                        max={100}
+                        min={0}
+                        defaultValue={0}
+                        onChange={(e: SliderChangeEvent) => {
+                          handleAdjustmentChange(Effect.SkinEyeSharpen, e.target.value);
+                          // an edit made before the eyes were mapped has no eye map yet: find it once
+                          if (Number(e.target.value) > 0 && !adjustments.skinEyeMap && !isGeneratingFaceMap) {
+                            handleGenerateFaceMap();
+                          }
+                        }}
+                        step={1}
+                        value={adjustments.skinEyeSharpen ?? 0}
+                        onDragStateChange={onDragStateChange}
+                      />
+
+                      {(adjustments.skinEyeSharpen ?? 0) > 0 && (
+                        <>
+                          <Slider
+                            resetKey="skinEyeRadius"
+                            label={t('adjustments.effects.skinEyeRadius')}
+                            max={100}
+                            min={0}
+                            defaultValue={50}
+                            onChange={(e: SliderChangeEvent) =>
+                              handleAdjustmentChange(Effect.SkinEyeRadius, e.target.value)
+                            }
+                            step={1}
+                            value={adjustments.skinEyeRadius ?? 50}
+                            onDragStateChange={onDragStateChange}
+                          />
+                          <Text variant={TextVariants.small} className="text-text-secondary">
+                            {t('adjustments.effects.skinEyeSharpenHint')}
+                          </Text>
+                        </>
+                      )}
 
                       <Slider
                         resetKey="skinKeepTexture"

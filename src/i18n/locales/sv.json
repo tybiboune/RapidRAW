@@ -276,6 +276,9 @@
       "skinDetectionRedness": "",
       "skinDetectionSpots": "",
       "skinDetectionUnderEye": "",
+      "skinEyeSharpen": "Eye sharpening",
+      "skinEyeRadius": "Eye detail size",
+      "skinEyeSharpenHint": "Sharpens only the eyes' own detail - lashes, iris, lids - in brightness alone. Colours, shapes and catchlights stay as they are; nothing is redrawn.",
       "skinDodgeBurnHint": "",
       "skinFaceMethod": "",
       "skinFindingAiRetouch": "",
@@ -1785,11 +1788,11 @@
       "title": "Välj ut bilder"
     },
     "dngConverter": {
-      "confirm": "",
-      "failed": "",
-      "installerStarted": "",
-      "message": "",
-      "title": ""
+      "confirm": "Download & install",
+      "failed": "Couldn't get Adobe DNG Converter: {{error}}",
+      "installerStarted": "Adobe's installer was opened. Finish the installation, then reopen the image.",
+      "message": "This Nikon NEF uses High Efficiency compression, which can't be decoded directly. Adobe's free DNG Converter can convert it to a full-quality DNG (full detail and colour depth, not the embedded JPEG).\n\nDownload Adobe's installer now? Adobe's installer will then open for you to finish installing; reopen the image afterwards.",
+      "title": "Adobe DNG Converter needed"
     },
     "focusStack": {
       "depthMap": "Djupkarta",

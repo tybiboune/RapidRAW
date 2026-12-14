@@ -1,6 +1,7 @@
 pub mod ai_retouch;
 pub mod denoise;
 pub mod dodge_burn;
+pub mod eye_sharpen;
 pub mod fog;
 pub mod lens_blur;
 pub mod light;

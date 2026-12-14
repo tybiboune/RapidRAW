@@ -1001,6 +1001,8 @@ pub struct SkinRegions {
     pub lines: GrayImage,
     /// the shadowed band under each eye
     pub under_eye: GrayImage,
+    /// each eye: the opening, the iris and the lashes, soft at the edge
+    pub eyes: GrayImage,
 }
 
 const REGION_MAP_SIDE: f32 = 1024.0;
@@ -1011,6 +1013,8 @@ const NOSE_TIP: usize = 1;
 const NOSE_BASE: usize = 2;
 const NOSTRIL_CORNERS: [usize; 2] = [98, 327];
 // what a valley counts for on skin nothing says anything about, and under the nose
+// how far beyond the eye's outline, as a share of the eye's width, the eye map still reaches: the lashes
+const EYE_MAP_MARGIN: f32 = 0.22;
 const PLAIN_LINE_WEIGHT: f32 = 0.45;
 const NOSE_SHADOW_LINE_WEIGHT: f32 = 0.12;
 
@@ -1037,6 +1041,56 @@ fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     distance(p, [a[0] + dx * t, a[1] + dy * t])
 }
 
+fn inside_polygon(p: [f32; 2], polygon: &[[f32; 2]]) -> bool {
+    let mut inside = false;
+    let mut j = polygon.len() - 1;
+    for i in 0..polygon.len() {
+        let (a, b) = (polygon[i], polygon[j]);
+        if (a[1] > p[1]) != (b[1] > p[1])
+            && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
+        {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// One eye laid on `map`: 1 inside its outline, falling to 0 over `EYE_MAP_MARGIN` of the eye's width
+/// beyond it, where the lashes are. Where two eyes meet the larger value stays.
+fn paint_eye(map: &mut [f32], (w, h): (usize, usize), outline: &[[f32; 2]]) {
+    if outline.len() < 3 {
+        return;
+    }
+    let (mut low, mut high) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for p in outline {
+        for axis in 0..2 {
+            low[axis] = low[axis].min(p[axis]);
+            high[axis] = high[axis].max(p[axis]);
+        }
+    }
+    let margin = ((high[0] - low[0]) * EYE_MAP_MARGIN).max(1.0);
+    let x0 = (low[0] - margin).floor().max(0.0) as usize;
+    let y0 = (low[1] - margin).floor().max(0.0) as usize;
+    let x1 = ((high[0] + margin).ceil().max(0.0) as usize).min(w);
+    let y1 = ((high[1] + margin).ceil().max(0.0) as usize).min(h);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = [x as f32 + 0.5, y as f32 + 0.5];
+            let value = if inside_polygon(p, outline) {
+                1.0
+            } else {
+                let near = (0..outline.len())
+                    .map(|i| segment_distance(p, outline[i], outline[(i + 1) % outline.len()]))
+                    .fold(f32::MAX, f32::min);
+                1.0 - smooth_step(0.0, margin, near)
+            };
+            let at = &mut map[y * w + x];
+            *at = at.max(value);
+        }
+    }
+}
+
 /// The regions are laid out from the fitted landmarks in the face's own upright frame, in proportion
 /// to the face: the width between the eyes sets the size of everything else, so they land the same way
 /// on a small face and a large one.
@@ -1047,8 +1101,16 @@ pub fn compose_skin_regions(width: u32, height: u32, analysis: &FaceAnalysis) ->
     let mut lines = vec![PLAIN_LINE_WEIGHT; w * h];
     let mut counted = vec![false; w * h];
     let mut under_eye = vec![0.0f32; w * h];
+    let mut eyes = vec![0.0f32; w * h];
 
     for face in &analysis.faces {
+        for eye in [&RIGHT_EYE, &LEFT_EYE] {
+            let outline: Vec<[f32; 2]> = eye
+                .iter()
+                .map(|&i| [face.landmarks[i][0] * scale, face.landmarks[i][1] * scale])
+                .collect();
+            paint_eye(&mut eyes, (w, h), &outline);
+        }
         let origin = [face.center[0] * scale, face.center[1] * scale];
         let upright: Vec<[f32; 2]> = face
             .landmarks
@@ -1133,6 +1195,7 @@ pub fn compose_skin_regions(width: u32, height: u32, analysis: &FaceAnalysis) ->
     SkinRegions {
         lines: to_gray(&lines, w, h),
         under_eye: to_gray(&under_eye, w, h),
+        eyes: to_gray(&eyes, w, h),
     }
 }
 
@@ -1882,4 +1945,37 @@ pub fn compose_face_mask(
         }
     }
     mask
+}
+
+#[cfg(test)]
+mod eye_map_tests {
+    use super::*;
+
+    #[test]
+    fn an_eye_is_one_inside_and_falls_off_over_the_lashes() {
+        let (w, h) = (200usize, 100usize);
+        let mut map = vec![0.0f32; w * h];
+        // an almond about 80 across and 26 tall
+        let outline = [
+            [60.0, 50.0],
+            [80.0, 38.0],
+            [100.0, 36.0],
+            [120.0, 38.0],
+            [140.0, 50.0],
+            [120.0, 60.0],
+            [100.0, 62.0],
+            [80.0, 60.0],
+        ];
+        paint_eye(&mut map, (w, h), &outline);
+        let at = |x: usize, y: usize| map[y * w + x];
+        assert_eq!(at(100, 50), 1.0);
+        assert!(
+            at(100, 30) > 0.0 && at(100, 30) < 1.0,
+            "lash zone: {}",
+            at(100, 30)
+        );
+        assert!(at(100, 34) > at(100, 28) && at(100, 28) > at(100, 22));
+        assert_eq!(at(100, 5), 0.0);
+        assert_eq!(at(10, 50), 0.0);
+    }
 }

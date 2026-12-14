@@ -305,10 +305,13 @@ pub fn calculate_effects_hash(adjustments: &serde_json::Value) -> u64 {
                 "skinShine",
                 "skinLines",
                 "skinUnderEye",
+                "skinEyeSharpen",
+                "skinEyeRadius",
                 "skinKeepTexture",
                 "skinFaceMap",
                 "skinLinesMap",
                 "skinUnderEyeMap",
+                "skinEyeMap",
                 "skinLinesAi",
                 "skinLinesAiMap",
                 "skinSpotsAi",
@@ -446,6 +449,8 @@ pub fn calculate_transform_hash(adjustments: &serde_json::Value) -> u64 {
             "skinPigmentSensitivity",
             "skinTone",
             "skinShowMap",
+            "skinEyeSharpen",
+            "skinEyeRadius",
         ] {
             if let Some(val) = adjustments.get(key) {
                 val.to_string().hash(&mut hasher);
@@ -455,6 +460,7 @@ pub fn calculate_transform_hash(adjustments: &serde_json::Value) -> u64 {
             "skinFaceMap",
             "skinLinesMap",
             "skinUnderEyeMap",
+            "skinEyeMap",
             "skinLinesAiMap",
             "skinSpotsAiMap",
         ] {

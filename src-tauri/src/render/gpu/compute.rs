@@ -65,10 +65,11 @@ pub enum Group {
     Light,
     Skin,
     Denoise,
+    Eye,
 }
 
 impl Group {
-    const ALL: [Group; 8] = [
+    const ALL: [Group; 9] = [
         Group::Common,
         Group::Transform,
         Group::Relight,
@@ -77,6 +78,7 @@ impl Group {
         Group::Light,
         Group::Skin,
         Group::Denoise,
+        Group::Eye,
     ];
 
     fn source(self) -> (&'static str, &'static [&'static str]) {
@@ -95,6 +97,10 @@ impl Group {
                     "sk_stats", "sk_split", "sk_maps", "sk_band", "sk_blob", "sk_heal", "sk_lines",
                     "sk_apply",
                 ],
+            ),
+            Group::Eye => (
+                include_str!("../../shaders/eye_sharpen.wgsl"),
+                &["es_apply"],
             ),
             Group::Relight => (
                 include_str!("../../shaders/relight.wgsl"),

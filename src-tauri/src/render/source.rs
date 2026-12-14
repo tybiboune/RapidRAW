@@ -387,6 +387,15 @@ impl<'a> RenderSource<'a> {
                     crate::effects::skin::encode(enc, &job, src, dst)
                 });
             }
+            if let Some(job) = crate::effects::eye_sharpen::prepare(
+                adjustments,
+                transform.warp.as_ref(),
+                working_size,
+            ) {
+                stage(enc, &mut current, working_size, &|enc, src, dst| {
+                    crate::effects::eye_sharpen::encode(enc, &job, src, dst)
+                });
+            }
         }
         if !transform.frame.is_identity(working_size) {
             let frame = &transform.frame;

@@ -1466,6 +1466,7 @@ pub async fn generate_full_image_face_map(
         face_map: source_space(&mask)?,
         lines_map: source_space(&regions.lines)?,
         under_eye_map: source_space(&regions.under_eye)?,
+        eye_map: source_space(&regions.eyes)?,
     })
 }
 
@@ -1477,6 +1478,7 @@ pub struct FaceMaps {
     face_map: String,
     lines_map: String,
     under_eye_map: String,
+    eye_map: String,
 }
 
 /// Where the lines are on the faces of the loaded picture, found by the FFHQ-Wrinkle model rather than

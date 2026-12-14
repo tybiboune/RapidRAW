@@ -172,6 +172,9 @@ export enum Effect {
   SkinAiSpotsMap = 'skinAiSpotsMap',
   SkinUnderEye = 'skinUnderEye',
   SkinUnderEyeMap = 'skinUnderEyeMap',
+  SkinEyeSharpen = 'skinEyeSharpen',
+  SkinEyeRadius = 'skinEyeRadius',
+  SkinEyeMap = 'skinEyeMap',
   SkinSensitivity = 'skinSensitivity',
   SkinSpotsSensitivity = 'skinSpotsSensitivity',
   SkinLinesSensitivity = 'skinLinesSensitivity',
@@ -408,6 +411,9 @@ export interface Adjustments {
   skinAiSpotsMap: string | null;
   skinUnderEye: number;
   skinUnderEyeMap: string | null;
+  skinEyeSharpen: number;
+  skinEyeRadius: number;
+  skinEyeMap: string | null;
   skinSensitivity: number;
   skinSpotsSensitivity: number;
   skinLinesSensitivity: number;
@@ -924,6 +930,9 @@ export const normalizeLoadedAdjustments = (loadedAdjustments: Adjustments): any 
     skinAiSpotsMap: loadedAdjustments.skinAiSpotsMap ?? INITIAL_ADJUSTMENTS.skinAiSpotsMap,
     skinUnderEye: loadedAdjustments.skinUnderEye ?? INITIAL_ADJUSTMENTS.skinUnderEye,
     skinUnderEyeMap: loadedAdjustments.skinUnderEyeMap ?? INITIAL_ADJUSTMENTS.skinUnderEyeMap,
+    skinEyeSharpen: loadedAdjustments.skinEyeSharpen ?? INITIAL_ADJUSTMENTS.skinEyeSharpen,
+    skinEyeRadius: loadedAdjustments.skinEyeRadius ?? INITIAL_ADJUSTMENTS.skinEyeRadius,
+    skinEyeMap: loadedAdjustments.skinEyeMap ?? INITIAL_ADJUSTMENTS.skinEyeMap,
     skinSensitivity: loadedAdjustments.skinSensitivity ?? INITIAL_ADJUSTMENTS.skinSensitivity,
     skinSpotsSensitivity: loadedAdjustments.skinSpotsSensitivity ?? INITIAL_ADJUSTMENTS.skinSpotsSensitivity,
     skinLinesSensitivity: loadedAdjustments.skinLinesSensitivity ?? INITIAL_ADJUSTMENTS.skinLinesSensitivity,
@@ -1152,6 +1161,8 @@ export const ADJUSTMENT_GROUPS: Record<string, AdjustmentGroup[]> = {
         Effect.SkinLinesAi,
         Effect.SkinSpotsAi,
         Effect.SkinUnderEye,
+        Effect.SkinEyeSharpen,
+        Effect.SkinEyeRadius,
         Effect.SkinKeepTexture,
         Effect.SkinSensitivity,
         Effect.SkinSpotsSensitivity,
@@ -1382,6 +1393,9 @@ export const ADJUSTMENT_SECTIONS: Sections = {
     Effect.SkinAiSpotsMap,
     Effect.SkinUnderEye,
     Effect.SkinUnderEyeMap,
+    Effect.SkinEyeSharpen,
+    Effect.SkinEyeRadius,
+    Effect.SkinEyeMap,
     Effect.SkinSensitivity,
     Effect.SkinSpotsSensitivity,
     Effect.SkinLinesSensitivity,

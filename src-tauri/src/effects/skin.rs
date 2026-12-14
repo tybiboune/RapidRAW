@@ -169,7 +169,7 @@ pub struct Skin {
 // extent along the picture's width means a head turned on its side is measured the same as an upright one.
 // Lines and blemishes are a fixed share of a face, so they have to be looked for at a size that follows the
 // face and not the frame - a small face in a big picture has thinner lines in pixels than a large one.
-fn face_fraction(map: &GrayImage) -> f32 {
+pub(crate) fn face_fraction(map: &GrayImage) -> f32 {
     const SIDE: u32 = 128;
     const FALLBACK: f32 = 0.2;
     let (mw, mh) = map.dimensions();
@@ -1275,6 +1275,7 @@ mod tests {
                 "skinFaceMap": data_url(&face_crop),
                 "skinLinesMap": data_url(&region_crop(&regions.lines)),
                 "skinUnderEyeMap": data_url(&region_crop(&regions.under_eye)),
+                "skinEyeMap": data_url(&region_crop(&regions.eyes)),
                 "skinKeepTexture": 50,
             });
             for setting in case.split('+') {
@@ -1282,6 +1283,8 @@ mod tests {
                 let key = match key {
                     "lines" => "skinLines",
                     "undereye" => "skinUnderEye",
+                    "eyesharpen" => "skinEyeSharpen",
+                    "eyeradius" => "skinEyeRadius",
                     "spots" => "skinSpots",
                     "shine" => "skinShine",
                     "redness" => "skinRedness",
