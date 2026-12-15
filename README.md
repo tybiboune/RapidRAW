@@ -40,6 +40,7 @@ contributors.
 
 **Portrait retouching**
 
+- **Where each tool is and the order to use them in**: [docs/PORTRAIT-WORKFLOW.md](docs/PORTRAIT-WORKFLOW.md).
 - **A Skin tool that works by kind of fault**, over the face the masking already finds: *Spots*, *Redness*,
   *Pigment*, *Tone*, *Shine*, *Lines* and *Under eyes*, each with its own slider. Blemishes and
   lines are healed from the clean skin around them; the nose, the lips and the eyes are kept out.
