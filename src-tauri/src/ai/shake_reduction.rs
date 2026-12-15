@@ -1,8 +1,10 @@
 use crate::ai::base_cache::{BaseCache, CachedBase, entry_key, source_string};
 use crate::ai::guided_filter::box_mean;
 use crate::app::state::{AppState, LoadedImage};
+use crate::decode::formats::is_raw_file;
 use crate::render::adjustment_utils::is_effect_enabled;
 use crate::render::color_space::working_luma;
+use crate::render::image_processing::{apply_linear_to_srgb, apply_srgb_to_linear};
 use image::{DynamicImage, GenericImageView, Rgb32FImage, imageops};
 use rayon::prelude::*;
 use std::borrow::Cow;
@@ -12,13 +14,18 @@ use tauri::Manager;
 
 pub const SHARPEN_RADIUS: f32 = 1.0;
 
-const MODEL_TAG: &str = "fftformer-v6";
+const MODEL_TAG: &str = "fftformer-v12";
 const GAMMA: f32 = 2.2;
 const COLOUR_RADIUS: usize = 2;
 const CONTRAST_RADIUS: usize = 8;
 const HIGHLIGHT: f32 = 0.89;
 const HIGHLIGHT_REACH: usize = 3;
 const HIGHLIGHT_FEATHER: usize = 2;
+const GUARD_RADIUS: usize = 3;
+const GUARD_SLACK: f32 = 0.15;
+const GUARD_REACH: usize = 8;
+const GUARD_FEATHER: usize = 2;
+const GUARD_MATCH: usize = 32;
 const CATMULL_ROM: [f32; 4] = [-0.0703125, 0.8671875, 0.2265625, -0.0234375];
 const WHITE: f32 = 0.4;
 const WHITE_SHARE: f32 = 0.999;
@@ -214,6 +221,122 @@ fn highlight_trust(small: &[f32], gain: f32, w: usize, h: usize) -> Vec<f32> {
         .collect()
 }
 
+fn local_extreme(
+    plane: &[f32],
+    w: usize,
+    h: usize,
+    radius: usize,
+    pick: fn(f32, f32) -> f32,
+) -> Vec<f32> {
+    let mut rows = vec![0.0f32; plane.len()];
+    rows.par_chunks_exact_mut(w)
+        .zip(plane.par_chunks_exact(w))
+        .for_each(|(out, row)| {
+            for (x, v) in out.iter_mut().enumerate() {
+                let span = &row[x.saturating_sub(radius)..(x + radius + 1).min(w)];
+                *v = span.iter().copied().reduce(pick).unwrap_or(row[x]);
+            }
+        });
+    let mut out = vec![0.0f32; plane.len()];
+    out.par_chunks_exact_mut(w)
+        .enumerate()
+        .for_each(|(y, line)| {
+            let (top, bottom) = (y.saturating_sub(radius), (y + radius + 1).min(h));
+            line.copy_from_slice(&rows[top * w..(top + 1) * w]);
+            for r in top + 1..bottom {
+                for (v, &o) in line.iter_mut().zip(&rows[r * w..(r + 1) * w]) {
+                    *v = pick(*v, o);
+                }
+            }
+        });
+    out
+}
+
+/// The network can return garbage 8 px patches around small dark details when
+/// its input is out of the ordinary: black or coloured blocks far outside
+/// anything the blurred input holds nearby. A real deblur stays close to its
+/// neighbourhood's range, so those patches are found that way.
+fn broken_pixels(source: &[f32], steadied: &[f32], w: usize, h: usize) -> Vec<f32> {
+    let mut broken = vec![0.0f32; w * h];
+    for c in 0..3 {
+        let plane: Vec<f32> = source.par_chunks_exact(3).map(|px| px[c]).collect();
+        let lo = local_extreme(&plane, w, h, GUARD_RADIUS, f32::min);
+        let hi = local_extreme(&plane, w, h, GUARD_RADIUS, f32::max);
+        broken
+            .par_iter_mut()
+            .zip(steadied.par_chunks_exact(3))
+            .enumerate()
+            .for_each(|(i, (b, px))| {
+                let v = px[c];
+                if !v.is_finite() || v < lo[i] - GUARD_SLACK || v > hi[i] + GUARD_SLACK {
+                    *b = 1.0;
+                }
+            });
+    }
+    broken
+}
+
+/// Replaces whatever the network still got wrong by the input.
+fn guard_broken_patches(source: &[f32], steadied: &mut [f32], w: usize, h: usize) {
+    let broken = broken_pixels(source, steadied, w, h);
+    let count = broken.iter().filter(|b| **b > 0.0).count();
+    if count > 0 {
+        log::warn!("Shake reduction: {count} broken network pixels replaced by the input");
+        fall_back_to_source(source, steadied, &broken, w, h);
+    }
+}
+
+/// Last resort for whatever is still broken: the input, toned like the
+/// healthy output around it.
+fn fall_back_to_source(source: &[f32], steadied: &mut [f32], broken: &[f32], w: usize, h: usize) {
+    let window = ((2 * GUARD_REACH + 1) * (2 * GUARD_REACH + 1)) as f32;
+    let near: Vec<f32> = box_mean(broken, w, h, GUARD_REACH)
+        .par_iter()
+        .map(|v| (v * window).min(1.0))
+        .collect();
+    let keep_source = box_mean(&near, w, h, GUARD_FEATHER);
+    // the network shifts tones a little everywhere: the input put back in a
+    // patch gets the same shift as the healthy output around it, so it does
+    // not show as a lighter block
+    let healthy: Vec<f32> = keep_source
+        .par_iter()
+        .map(|k| if *k > 0.0 { 0.0 } else { 1.0 })
+        .collect();
+    let coverage = box_mean(&healthy, w, h, GUARD_MATCH);
+    let shift: Vec<Vec<f32>> = (0..3)
+        .map(|c| {
+            let drift: Vec<f32> = steadied
+                .par_chunks_exact(3)
+                .zip(source.par_chunks_exact(3))
+                .zip(healthy.par_iter())
+                .map(|((o, i), &g)| if g > 0.0 { o[c] - i[c] } else { 0.0 })
+                .collect();
+            box_mean(&drift, w, h, GUARD_MATCH)
+                .par_iter()
+                .zip(&coverage)
+                .map(|(d, n)| if *n > 1e-3 { d / n } else { 0.0 })
+                .collect()
+        })
+        .collect();
+    steadied
+        .par_chunks_exact_mut(3)
+        .zip(source.par_chunks_exact(3))
+        .zip(keep_source.par_iter())
+        .enumerate()
+        .for_each(|(i, ((px, src), &k))| {
+            if k > 0.0 {
+                for (c, (v, &s)) in px.iter_mut().zip(src).enumerate() {
+                    let s = s + shift[c][i];
+                    *v = if v.is_finite() {
+                        *v + (s - *v) * k.min(1.0)
+                    } else {
+                        s
+                    };
+                }
+            }
+        });
+}
+
 fn restore_colour(source: &[f32], steadied: &mut [f32], w: usize, h: usize) {
     let [lr, lg, lb] = working_luma();
     let luma = |px: &[f32]| lr * px[0] + lg * px[1] + lb * px[2];
@@ -265,12 +388,31 @@ fn keep_contrast(source: &[f32], steadied: &mut [f32], w: usize, h: usize) {
         });
 }
 
+/// The network was trained on ordinary photos: it needs linear light, which is
+/// encoded once on its way in. Only raw files are developed to linear light. The
+/// others are still sRGB-encoded here and would be encoded twice: washed out, an
+/// input on which the network breaks around small dark details.
 fn run_shake_reduction(
     base: &DynamicImage,
+    is_linear: bool,
     session: &Session,
     on_progress: &(dyn Fn(f32) + Sync),
 ) -> Result<Rgb32FImage, String> {
-    let mut source = base.to_rgb32f();
+    let source = base.to_rgb32f();
+    if is_linear {
+        return steady_linear(source, session, on_progress);
+    }
+    let linear = apply_srgb_to_linear(DynamicImage::ImageRgb32F(source)).into_rgb32f();
+    let steadied = steady_linear(linear, session, on_progress)?;
+    Ok(apply_linear_to_srgb(DynamicImage::ImageRgb32F(steadied)).into_rgb32f())
+}
+
+fn steady_linear(
+    mut source: Rgb32FImage,
+    session: &Session,
+    on_progress: &(dyn Fn(f32) + Sync),
+) -> Result<Rgb32FImage, String> {
+    let full_width = source.width() as usize;
     let gain = exposure_gain(&source);
     let small = halve(&source);
     let (half_w, half_h) = small.dimensions();
@@ -285,6 +427,7 @@ fn run_shake_reduction(
     let mut steadied = crate::ai::tiling::run_ai_shake_reduction(&encoded, session, on_progress)
         .map_err(|e| e.to_string())?;
     let half = (half_w as usize, half_h as usize);
+    guard_broken_patches(encoded.as_raw(), &mut steadied, half.0, half.1);
     restore_colour(encoded.as_raw(), &mut steadied, half.0, half.1);
     crate::ai::denoise::restore_low_frequencies(&mut steadied, &encoded);
     keep_contrast(encoded.as_raw(), &mut steadied, half.0, half.1);
@@ -305,7 +448,7 @@ fn run_shake_reduction(
         .flat_map_iter(|((s, b), &t)| (0..3).map(move |c| (s[c] - b[c]) * t))
         .collect();
     drop(steadied);
-    add_doubled(&mut source, &correction, base.width() as usize, half);
+    add_doubled(&mut source, &correction, full_width, half);
     Ok(source)
 }
 
@@ -329,13 +472,14 @@ pub fn ensure_generated(
     let Some(job) = CACHE.job(entry_key(&source, MODEL_TAG), &loaded_image.image, source) else {
         return;
     };
+    let is_linear = loaded_image.is_raw;
     CACHE.spawn(
         app_handle,
         loaded_image,
         job,
         true,
         load_session(app_handle.clone()),
-        |session, base, progress| run_shake_reduction(base, &session, progress),
+        move |session, base, progress| run_shake_reduction(base, is_linear, &session, progress),
     );
 }
 
@@ -352,17 +496,79 @@ pub fn generate_for_base(
     path: &str,
     base: &DynamicImage,
 ) -> Result<bool, String> {
+    let is_linear = is_raw_file(source_string(path));
     CACHE.generate_blocking(
         app_handle,
         path,
         base,
         key(path),
         load_session(app_handle.clone()),
-        |session, base, progress| run_shake_reduction(base, &session, progress),
+        move |session, base, progress| run_shake_reduction(base, is_linear, &session, progress),
     )
 }
 
 #[tauri::command]
 pub fn clear_ai_shake_reduction_cache() -> Result<(), String> {
     CACHE.clear()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn skin(w: usize, h: usize) -> Vec<f32> {
+        (0..w * h)
+            .flat_map(|i| {
+                let x = (i % w) as f32 / w as f32;
+                [0.6 + 0.05 * x, 0.45 + 0.05 * x, 0.38]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn broken_patch_falls_back_to_the_input() {
+        let (w, h) = (64, 64);
+        let source = skin(w, h);
+        let mut steadied = source.clone();
+        for y in 20..28 {
+            for x in 30..38 {
+                steadied[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&[0.02, 0.0, 0.1]);
+            }
+        }
+        steadied[(5 * w + 5) * 3] = f32::NAN;
+        guard_broken_patches(&source, &mut steadied, w, h);
+        for (a, b) in steadied.iter().zip(&source) {
+            assert!((a - b).abs() < 1e-4, "{a} vs {b}");
+        }
+    }
+
+    #[test]
+    fn a_patch_takes_the_tone_shift_of_its_surroundings() {
+        let (w, h) = (96, 96);
+        let source = skin(w, h);
+        let mut steadied: Vec<f32> = source.iter().map(|v| v - 0.04).collect();
+        for y in 40..48 {
+            for x in 40..48 {
+                steadied[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&[0.02, 0.0, 0.1]);
+            }
+        }
+        guard_broken_patches(&source, &mut steadied, w, h);
+        for (a, b) in steadied.iter().zip(&source) {
+            assert!((a - (b - 0.04)).abs() < 2e-3, "{a} vs {}", b - 0.04);
+        }
+    }
+
+    #[test]
+    fn a_normal_deblur_is_left_alone() {
+        let (w, h) = (64, 64);
+        let source = skin(w, h);
+        let steadied: Vec<f32> = source
+            .iter()
+            .enumerate()
+            .map(|(i, v)| v + if i % 7 == 0 { 0.08 } else { -0.03 })
+            .collect();
+        let mut guarded = steadied.clone();
+        guard_broken_patches(&source, &mut guarded, w, h);
+        assert_eq!(guarded, steadied);
+    }
 }
