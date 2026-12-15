@@ -1,4 +1,4 @@
-use crate::ai::models::{GpuOutOfMemory, gpu_inference, make_room_on_gpu};
+use crate::ai::models::{DENOISE_OUTPUT, GpuOutOfMemory, gpu_inference, make_room_on_gpu};
 use anyhow::Result;
 use image::{DynamicImage, Rgb32FImage};
 use ndarray::Array4;
@@ -12,12 +12,14 @@ struct TileParams {
     cs: usize,
     margin: usize,
     overlap: usize,
+    output: &'static str,
 }
 
 const DENOISE_TILE: TileParams = TileParams {
     cs: 504,
     margin: 40,
     overlap: 56,
+    output: DENOISE_OUTPUT,
 };
 
 pub const UPSCALE_TILE_SIZE: usize = 544;
@@ -26,6 +28,14 @@ const UPSCALE_TILE: TileParams = TileParams {
     cs: UPSCALE_TILE_SIZE,
     margin: 16,
     overlap: 16,
+    output: "output",
+};
+
+const SHAKE_REDUCTION_TILE: TileParams = TileParams {
+    cs: 384,
+    margin: 16,
+    overlap: 32,
+    output: "output",
 };
 
 /// The four-times model takes a square of exactly this size.
@@ -35,12 +45,7 @@ const UPSCALE4_TILE: TileParams = TileParams {
     cs: UPSCALE4_TILE_SIZE,
     margin: 16,
     overlap: 16,
-};
-
-const SHAKE_REDUCTION_TILE: TileParams = TileParams {
-    cs: 384,
-    margin: 16,
-    overlap: 32,
+    output: "output",
 };
 
 /// The name of the shake reduction model's picture output.
@@ -167,6 +172,7 @@ fn run_tiled(
         cs: params.cs * s,
         margin: params.margin * s,
         overlap: params.overlap * s,
+        ..params
     });
     let xs = tile_origins(width, params);
     let ys = tile_origins(height, params);
@@ -259,7 +265,7 @@ pub fn run_ai_denoise(
     session: &Mutex<Session>,
     on_progress: &dyn Fn(f32),
 ) -> Result<DynamicImage> {
-    let infer = |tile| run_plain(session, tile);
+    let infer = |tile| run_named(session, tile, DENOISE_TILE.output);
     let out = run_tiled(rgb_img, &infer, DENOISE_TILE, 1, on_progress)?;
     Ok(DynamicImage::ImageRgb32F(out))
 }
@@ -285,6 +291,7 @@ const DEBLUR_TILE: TileParams = TileParams {
     cs: 384,
     margin: 32,
     overlap: 32,
+    output: "output",
 };
 
 /// The tile sizes a deblurring network can be run at, largest first. Both take any multiple of 16.
@@ -323,6 +330,7 @@ const RAWFORGE_TILE: TileParams = TileParams {
     cs: RAWFORGE_TILE_SIZE,
     margin: 8,
     overlap: 48,
+    output: "output",
 };
 
 /// RawForge's networks were trained on linear Rec. 2020 pictures, which is the develop pipeline's own working
@@ -402,9 +410,8 @@ mod tests {
         let mut img = image::open(&photo).expect("open picture").to_rgb32f();
         img.iter_mut().for_each(|v| *v = srgb_to_linear(*v));
 
-        let _ = ort::init().commit();
         let session = Mutex::new(
-            Session::builder()
+            Session::builder(crate::ai::models::environment().expect("ort"))
                 .unwrap()
                 .commit_from_file(&model)
                 .expect("load model"),

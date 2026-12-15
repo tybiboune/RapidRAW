@@ -92,7 +92,9 @@ fn read_iso_of(path: &str) -> u32 {
     let source = source_string(path);
     std::fs::read(&source)
         .ok()
-        .and_then(|bytes| crate::metadata::exif_processing::read_iso(&source, &bytes))
+        .and_then(|bytes| {
+            crate::metadata::exif_processing::read_exposure_settings(&source, &bytes).iso
+        })
         .filter(|iso| *iso > 0)
         .unwrap_or(FALLBACK_ISO)
 }
@@ -150,6 +152,7 @@ pub fn apply_ai_denoise<'a>(
     base: &'a DynamicImage,
     path: &str,
     adjustments: &serde_json::Value,
+    steady: bool,
 ) -> Cow<'a, DynamicImage> {
     if !is_enabled(adjustments) {
         return Cow::Borrowed(base);
@@ -161,7 +164,6 @@ pub fn apply_ai_denoise<'a>(
     }
 
     let method = DenoiseMethod::from_adjustments(adjustments);
-    let steady = shake_reduction::is_enabled(adjustments);
     let Some(entry) = full_strength(path, method, steady) else {
         return Cow::Borrowed(base);
     };

@@ -102,8 +102,8 @@ struct GlobalAdjustments {
     wb_lms_to_rgb_matrix: mat3x3<f32>,
 
     source_peak: f32,
-    influence_index: u32,
-    _pad_cg3: f32,
+    grain_shift_x: f32,
+    grain_shift_y: f32,
     texel_scale: f32,
     color_grading_shadows: ColorGradeSettings,
     color_grading_midtones: ColorGradeSettings,
@@ -111,7 +111,7 @@ struct GlobalAdjustments {
     color_grading_global: ColorGradeSettings,
     color_grading_blending: f32,
     color_grading_balance: f32,
-    _pad2: f32,
+    influence_index: u32,
     _pad3: f32,
 
     color_calibration: ColorCalibrationSettings,
@@ -136,6 +136,7 @@ struct GlobalAdjustments {
     sharpness_threshold: f32,
 
     monochrome: MonochromeSettings,
+    frame_view: array<vec4<f32>, 2>,
 }
 
 struct MaskAdjustments {
@@ -343,7 +344,9 @@ const F_LUT: u32 = 256u;
 const F_CA: u32 = 512u;
 const F_AGX: u32 = 1024u;
 const F_MONOCHROME: u32 = 2048u;
-const F_INFLUENCE: u32 = 4096u;
+const F_FRAME_VIEW: u32 = 4096u;
+const F_GRAIN_SHIFT: u32 = 8192u;
+const F_INFLUENCE: u32 = 16384u;
 
 fn has_feature(f: u32) -> bool {
     return (FEATURES & f) != 0u;
@@ -477,6 +480,13 @@ fn grain_octave(p: vec2<f32>, cell: f32, roughness: f32, seed: u32) -> f32 {
     let layered = (fine + 0.7 * roughness * coarse) * (1.0 + 0.9 * roughness * clumps);
     let r2 = roughness * roughness;
     return layered / sqrt((1.0 + 0.49 * r2) * (1.0 + 0.149 * r2));
+}
+
+fn grain_position(coord: vec2<f32>) -> vec2<f32> {
+    if (!has_feature(F_GRAIN_SHIFT)) {
+        return coord;
+    }
+    return coord + vec2<f32>(adjustments.global.grain_shift_x, adjustments.global.grain_shift_y);
 }
 
 fn film_grain(p: vec2<f32>, cell: f32, scale: f32, roughness: f32) -> f32 {
@@ -1059,6 +1069,66 @@ const INFLUENCE_TONE_PROBE: f32 = 0.5;
 const INFLUENCE_TONE_EV: f32 = 0.35;
 // how much of the tone map's brightness is the weight alone rather than the photo's own texture
 const INFLUENCE_TONE_BASE: f32 = 0.7;
+const INFLUENCE_EFFECT: u32 = 4u;
+const INFLUENCE_CLIP: u32 = 5u;
+const INFLUENCE_CURVE: u32 = 6u;
+// the effects of INFLUENCE_EFFECT, by index (the renderer turns the one shown up to a probe value)
+const EFFECT_SHARPEN: u32 = 0u;
+const EFFECT_CLARITY: u32 = 1u;
+const EFFECT_STRUCTURE: u32 = 2u;
+const EFFECT_DEHAZE: u32 = 3u;
+const EFFECT_GLOW: u32 = 4u;
+const EFFECT_HALATION: u32 = 5u;
+const EFFECT_FLARE: u32 = 6u;
+const EFFECT_VIGNETTE: u32 = 7u;
+const EFFECT_VIBRANCE: u32 = 8u;
+const EFFECT_SATURATION: u32 = 9u;
+// how far an effect has to move a pixel, in stops, for its map to read nearly full: small for the
+// fine-detail ones, whose changes are small but many
+const EFFECT_DETAIL_EV: f32 = 0.06;
+// local contrast moves whole areas, not only edges: it needs a larger move to read full
+const EFFECT_LOCAL_EV: f32 = 0.18;
+const EFFECT_TONE_EV: f32 = 0.2;
+// and how much it has to change its colourfulness (OKLab chroma)
+const EFFECT_CHROMA: f32 = 0.08;
+
+// how strongly an effect moved a pixel's brightness, from 0 to 1
+fn effect_weight(before: vec3<f32>, after: vec3<f32>, ev: f32) -> f32 {
+    let a = log2(max(get_luma(max(before, vec3<f32>(0.0))), TONE_FLOOR));
+    let b = log2(max(get_luma(max(after, vec3<f32>(0.0))), TONE_FLOOR));
+    let moved = length(max(after, vec3<f32>(0.0)) - max(before, vec3<f32>(0.0))) / max(get_luma(max(before, vec3<f32>(0.0))), 0.02);
+    return 1.0 - exp(-max(abs(a - b), 0.5 * moved) / ev);
+}
+
+// how strongly an effect changed a pixel's colourfulness, from 0 to 1
+fn chroma_weight(before: vec3<f32>, after: vec3<f32>) -> f32 {
+    let a = working_to_oklab(max(before, vec3<f32>(0.0)));
+    let b = working_to_oklab(max(after, vec3<f32>(0.0)));
+    return 1.0 - exp(-abs(length(a.yz) - length(b.yz)) / EFFECT_CHROMA);
+}
+
+fn curve_ramp(x: f32, a: f32, b: f32) -> f32 {
+    return clamp((x - a) / max(b - a, 1e-4), 0.0, 1.0);
+}
+
+// how much one Parametric Curve region moves a level x (0..1) of the curve's input: the regions rise
+// and fall between the curve's points the way buildParametricPoints places them, the ends of the curve
+// held a little by its pinned black and white
+fn curve_region_weight(x: f32, index: u32) -> f32 {
+    let s1 = f32((index >> 5u) & 127u) / 100.0;
+    let s2 = f32((index >> 12u) & 127u) / 100.0;
+    let s3 = f32((index >> 19u) & 127u) / 100.0;
+    let x_s = s1 / 2.0;
+    let x_h = (s3 + 1.0) / 2.0;
+    switch (index & 7u) {
+        case 0u: { return 1.0 - curve_ramp(x, 0.0, x_s); }
+        case 1u: { return min(0.4 + 0.6 * curve_ramp(x, 0.0, x_s), 1.0 - curve_ramp(x, x_s, s2)); }
+        case 2u: { return min(curve_ramp(x, x_s, s1), 1.0 - curve_ramp(x, s2, s3)); }
+        case 3u: { return min(curve_ramp(x, s1, s2), 1.0 - curve_ramp(x, s3, x_h)); }
+        case 4u: { return min(curve_ramp(x, s2, x_h), 1.0 - 0.6 * curve_ramp(x, x_h, 1.0)); }
+        default: { return curve_ramp(x, x_h, 1.0); }
+    }
+}
 
 // the weight of one Colour Mixer band, as apply_hsl_panel gives it: index = band * 3 + slider
 // (0 hue, 1 saturation, 2 luminance)
@@ -1267,22 +1337,43 @@ fn limit_local_gain(x: f32) -> f32 {
     return x / (1.0 + abs(x) / select(LC_DARK_LIMIT, LC_BRIGHT_LIMIT, x > 0.0));
 }
 
-fn centre_clarity_strength(centre_amount: f32, centre_pos: vec2<f32>, coords_i: vec2<i32>) -> f32 {
-    if (centre_amount == 0.0) {
-        return 0.0;
-    }
-    let full_dims_f = vec2<f32>(textureDimensions(input_texture));
-    let coord_f = vec2<f32>(coords_i);
+fn frame_viewed() -> bool {
+    return has_feature(F_FRAME_VIEW) && adjustments.global.frame_view[0].w != 0.0;
+}
+
+fn frame_aspect() -> f32 {
+    return adjustments.global.frame_view[1].w;
+}
+
+fn frame_centered(coord_f: vec2<f32>, full_dims_f: vec2<f32>, centre: vec2<f32>) -> vec2<f32> {
+    let view = adjustments.global.frame_view;
+    let uv = vec3<f32>(coord_f / full_dims_f, 1.0);
+    return (vec2<f32>(dot(view[0].xyz, uv), dot(view[1].xyz, uv)) - centre) * 2.0;
+}
+
+fn centre_clarity_at(centre_amount: f32, uv_centered: vec2<f32>, aspect: f32) -> f32 {
     let midpoint = 0.4;
     let feather = 0.375;
-    let aspect = full_dims_f.y / full_dims_f.x;
-    let uv_centered = (coord_f / full_dims_f - centre_pos) * 2.0;
     let d = length(uv_centered * vec2<f32>(1.0, aspect)) * 0.5;
     let vignette_mask = smoothstep(midpoint - feather, midpoint + feather, d);
     let centre_mask = 1.0 - vignette_mask;
 
     const CLARITY_SCALE: f32 = 0.9;
     return centre_amount * (2.0 * centre_mask - 1.0) * CLARITY_SCALE;
+}
+
+fn centre_clarity_strength(centre_amount: f32, centre_pos: vec2<f32>, coords_i: vec2<i32>) -> f32 {
+    if (centre_amount == 0.0) {
+        return 0.0;
+    }
+    let full_dims_f = vec2<f32>(textureDimensions(input_texture));
+    let coord_f = vec2<f32>(coords_i);
+    if (frame_viewed()) {
+        return centre_clarity_at(centre_amount, frame_centered(coord_f, full_dims_f, centre_pos), frame_aspect());
+    }
+    let aspect = full_dims_f.y / full_dims_f.x;
+    let uv_centered = (coord_f / full_dims_f - centre_pos) * 2.0;
+    return centre_clarity_at(centre_amount, uv_centered, aspect);
 }
 
 const SH_NR_FINE: f32 = 0.5;
@@ -1414,10 +1505,17 @@ fn apply_centre_tonal_and_color(
     }
     let full_dims_f = vec2<f32>(textureDimensions(input_texture));
     let coord_f = vec2<f32>(coords_i);
-    let midpoint = 0.4;
-    let feather = 0.375;
+    if (frame_viewed()) {
+        return centre_tonal_at(color_in, centre_amount, frame_centered(coord_f, full_dims_f, centre_pos), frame_aspect());
+    }
     let aspect = full_dims_f.y / full_dims_f.x;
     let uv_centered = (coord_f / full_dims_f - centre_pos) * 2.0;
+    return centre_tonal_at(color_in, centre_amount, uv_centered, aspect);
+}
+
+fn centre_tonal_at(color_in: vec3<f32>, centre_amount: f32, uv_centered: vec2<f32>, aspect: f32) -> vec3<f32> {
+    let midpoint = 0.4;
+    let feather = 0.375;
     let d = length(uv_centered * vec2<f32>(1.0, aspect)) * 0.5;
     let vignette_mask = smoothstep(midpoint - feather, midpoint + feather, d);
     let centre_mask = 1.0 - vignette_mask;
@@ -1439,6 +1537,20 @@ fn apply_centre_tonal_and_color(
     processed_color = apply_creative_color(processed_color, total_saturation_effect, vibrance_center_boost);
 
     return processed_color;
+}
+
+fn apply_vignette_at(rgb: vec3<f32>, uv_centered: vec2<f32>, aspect: f32) -> vec3<f32> {
+    let v_amount = adjustments.global.vignette_amount;
+    let v_mid = adjustments.global.vignette_midpoint;
+    let v_round = 1.0 - adjustments.global.vignette_roundness;
+    let v_feather = adjustments.global.vignette_feather * 0.5;
+    let uv_round = sign(uv_centered) * pow(abs(uv_centered), vec2<f32>(v_round, v_round));
+    let d = length(uv_round * vec2<f32>(1.0, aspect)) * 0.5;
+    let vignette_mask = smoothstep(v_mid - v_feather, v_mid + v_feather, d);
+    if (v_amount < 0.0) {
+        return rgb * (1.0 + v_amount * vignette_mask);
+    }
+    return mix(rgb, vec3<f32>(1.0), v_amount * vignette_mask);
 }
 
 fn apply_dehaze(color: vec3<f32>, abs_coord: vec2<u32>, local_luma: f32, amount: f32) -> vec3<f32> {
@@ -1729,76 +1841,6 @@ fn get_mask_influence(mask_index: u32, coords: vec2<u32>) -> f32 {
     return textureLoad(mask_textures, vec2<i32>(coords), i32(mask_index), 0).r;
 }
 
-fn sample_lut_tetrahedral(uv: vec3<f32>) -> vec3<f32> {
-    let dims = vec3<f32>(textureDimensions(lut_texture));
-    let size = dims - vec3<f32>(1.0);
-    let scaled = clamp(uv, vec3<f32>(0.0), vec3<f32>(1.0)) * size;
-    let i_base = floor(scaled);
-    let f = scaled - i_base;
-    let coord0 = vec3<i32>(i_base);
-    let coord1 = min(coord0 + vec3<i32>(1), vec3<i32>(dims) - vec3<i32>(1));
-    let c000 = textureLoad(lut_texture, coord0, 0).rgb;
-    let c111 = textureLoad(lut_texture, coord1, 0).rgb;
-
-    var res = vec3<f32>(0.0);
-
-    if (f.r > f.g) {
-        if (f.g > f.b) {
-            let c100 = textureLoad(lut_texture, vec3<i32>(coord1.x, coord0.y, coord0.z), 0).rgb;
-            let c110 = textureLoad(lut_texture, vec3<i32>(coord1.x, coord1.y, coord0.z), 0).rgb;
-
-            res = c000 * (1.0 - f.r) +
-                  c100 * (f.r - f.g) +
-                  c110 * (f.g - f.b) +
-                  c111 * (f.b);
-        } else if (f.r > f.b) {
-            let c100 = textureLoad(lut_texture, vec3<i32>(coord1.x, coord0.y, coord0.z), 0).rgb;
-            let c101 = textureLoad(lut_texture, vec3<i32>(coord1.x, coord0.y, coord1.z), 0).rgb;
-
-            res = c000 * (1.0 - f.r) +
-                  c100 * (f.r - f.b) +
-                  c101 * (f.b - f.g) +
-                  c111 * (f.g);
-        } else {
-            let c001 = textureLoad(lut_texture, vec3<i32>(coord0.x, coord0.y, coord1.z), 0).rgb;
-            let c101 = textureLoad(lut_texture, vec3<i32>(coord1.x, coord0.y, coord1.z), 0).rgb;
-
-            res = c000 * (1.0 - f.b) +
-                  c001 * (f.b - f.r) +
-                  c101 * (f.r - f.g) +
-                  c111 * (f.g);
-        }
-    } else {
-        if (f.b > f.g) {
-            let c001 = textureLoad(lut_texture, vec3<i32>(coord0.x, coord0.y, coord1.z), 0).rgb;
-            let c011 = textureLoad(lut_texture, vec3<i32>(coord0.x, coord1.y, coord1.z), 0).rgb;
-
-            res = c000 * (1.0 - f.b) +
-                  c001 * (f.b - f.g) +
-                  c011 * (f.g - f.r) +
-                  c111 * (f.r);
-        } else if (f.b > f.r) {
-            let c010 = textureLoad(lut_texture, vec3<i32>(coord0.x, coord1.y, coord0.z), 0).rgb;
-            let c011 = textureLoad(lut_texture, vec3<i32>(coord0.x, coord1.y, coord1.z), 0).rgb;
-
-            res = c000 * (1.0 - f.g) +
-                  c010 * (f.g - f.b) +
-                  c011 * (f.b - f.r) +
-                  c111 * (f.r);
-        } else {
-            let c010 = textureLoad(lut_texture, vec3<i32>(coord0.x, coord1.y, coord0.z), 0).rgb;
-            let c110 = textureLoad(lut_texture, vec3<i32>(coord1.x, coord1.y, coord0.z), 0).rgb;
-
-            res = c000 * (1.0 - f.g) +
-                  c010 * (f.g - f.r) +
-                  c110 * (f.r - f.b) +
-                  c111 * (f.b);
-        }
-    }
-
-    return res;
-}
-
 fn output_transform(display: vec3<f32>) -> vec3<f32> {
     let compression = adjustments.global.gamut_compression;
     let curve = adjustments.global.output_transfer;
@@ -1970,6 +2012,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         HslColor(h6_h, h6_s, h6_l, 0.0), HslColor(h7_h, h7_s, h7_l, 0.0)
     );
 
+    let influence_kind = select(0u, adjustments.global.influence_kind, has_feature(F_INFLUENCE));
+    let influence_index = adjustments.global.influence_index;
+    var influence_weight = 1.0;
+    let effect_shown = select(99u, influence_index, influence_kind == INFLUENCE_EFFECT);
+
     let sharpness_blurred = textureLoad(sharpness_blur_texture, id.xy, 0).rgb;
 
     var locally_contrasted_rgb = initial_linear_rgb;
@@ -1977,11 +2024,15 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     var detail_keep = 1.0;
 
     if (has_feature(F_SHARPEN)) {
+        let unsharpened = locally_contrasted_rgb;
         locally_contrasted_rgb = apply_sharpen(
             locally_contrasted_rgb,
             sharpness_blurred,
             absolute_coord_i, absolute_coord, t_sharpness, t_sharp_thresh, t_luma_nr, is_raw
         );
+        if (effect_shown == EFFECT_SHARPEN) {
+            influence_weight = effect_weight(unsharpened, locally_contrasted_rgb, EFFECT_DETAIL_EV);
+        }
         if (t_sharpness < 0.0) {
             detail_keep = 1.0 - clamp(-t_sharpness * 0.5, 0.0, 1.0);
         } else {
@@ -2029,11 +2080,20 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 
     let lc_log_gain = limit_local_gain(clarity_term + structure_term);
     locally_contrasted_rgb *= exp2(lc_log_gain);
+    if (effect_shown == EFFECT_CLARITY) {
+        influence_weight = 1.0 - exp(-abs(limit_local_gain(clarity_term)) / EFFECT_LOCAL_EV);
+    } else if (effect_shown == EFFECT_STRUCTURE) {
+        influence_weight = 1.0 - exp(-abs(limit_local_gain(structure_term)) / EFFECT_LOCAL_EV);
+    }
 
     if (has_feature(F_DEHAZE)) {
         let gf = sample_gf_tex(gf_coeffs_texture, absolute_coord).xy;
         let local_luma = exp2(gf.x * gf_i + gf.y);
+        let hazy = locally_contrasted_rgb;
         locally_contrasted_rgb = apply_dehaze(locally_contrasted_rgb, absolute_coord, local_luma, t_dehaze);
+        if (effect_shown == EFFECT_DEHAZE) {
+            influence_weight = effect_weight(hazy, locally_contrasted_rgb, EFFECT_TONE_EV);
+        }
     }
 
     var processed_rgb = apply_linear_exposure(locally_contrasted_rgb, t_exposure);
@@ -2044,15 +2104,27 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         if (t_glow > 0.0 || t_halation > 0.0) {
             let bloom = sample_light(bloom_texture, light_uv) * light_exposure;
             if (t_glow > 0.0) {
+                let unlit = processed_rgb;
                 processed_rgb = apply_glow_bloom(processed_rgb, bloom.rgb, t_glow);
+                if (effect_shown == EFFECT_GLOW) {
+                    influence_weight = effect_weight(unlit, processed_rgb, EFFECT_TONE_EV);
+                }
             }
             if (t_halation > 0.0) {
+                let unlit = processed_rgb;
                 processed_rgb = apply_halation(processed_rgb, bloom.a, t_halation);
+                if (effect_shown == EFFECT_HALATION) {
+                    influence_weight = effect_weight(unlit, processed_rgb, EFFECT_TONE_EV);
+                }
             }
         }
         if (t_flare > 0.0) {
             let flare = sample_light(flare_texture, light_uv).rgb * light_exposure;
+            let unlit = processed_rgb;
             processed_rgb += flare * t_flare * light_protection(processed_rgb);
+            if (effect_shown == EFFECT_FLARE) {
+                influence_weight = effect_weight(unlit, processed_rgb, EFFECT_TONE_EV);
+            }
         }
     }
 
@@ -2063,9 +2135,6 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let white_level = tone_stats.x + t_exposure;
     let tone_broad = sampled_base.tone_detail * max(detail_core(sampled_base.tone_detail, LC_BROAD_CORE), textured);
     let toned = apply_tonal_adjustments(composite_rgb_linear, detail_fine + lc_log_gain, detail_broad, tone_broad, sampled_base.clipped, t_highlights, t_shadows, white_level);
-    let influence_kind = select(0u, adjustments.global.influence_kind, has_feature(F_INFLUENCE));
-    let influence_index = adjustments.global.influence_index;
-    var influence_weight = 1.0;
     if (influence_kind == INFLUENCE_TONE && influence_index < 2u) {
         let nudge = select(vec2<f32>(0.0, INFLUENCE_TONE_PROBE), vec2<f32>(INFLUENCE_TONE_PROBE, 0.0), influence_index == 0u);
         let lower = apply_tonal_adjustments(composite_rgb_linear, detail_fine + lc_log_gain, detail_broad, tone_broad, sampled_base.clipped, t_highlights - nudge.x, t_shadows - nudge.y, white_level);
@@ -2094,6 +2163,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     if (is_monochrome) {
+        if (influence_kind == INFLUENCE_HSL) {
+            influence_weight = hsl_band_weight(composite_rgb_linear, influence_index);
+        }
         composite_rgb_linear = apply_monochrome_mix(composite_rgb_linear, adjustments.global.monochrome, final_hsl);
     } else {
         if (influence_kind == INFLUENCE_HSL) {
@@ -2103,6 +2175,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             composite_rgb_linear = apply_hsl_panel(composite_rgb_linear, final_hsl, absolute_coord_i);
         }
         composite_rgb_linear = apply_hue_shift(composite_rgb_linear, t_hue);
+        if (effect_shown == EFFECT_VIBRANCE) {
+            influence_weight = chroma_weight(composite_rgb_linear, apply_creative_color(composite_rgb_linear, 0.0, t_vibrance));
+        } else if (effect_shown == EFFECT_SATURATION) {
+            influence_weight = chroma_weight(composite_rgb_linear, apply_creative_color(composite_rgb_linear, t_saturation, 0.0));
+        }
         composite_rgb_linear = apply_creative_color(composite_rgb_linear, t_saturation, t_vibrance);
     }
 
@@ -2132,22 +2209,19 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 
     if (has_feature(F_VIGNETTE) && adjustments.global.vignette_amount != 0.0) {
+        let unvignetted = composite_rgb_linear;
         let full_dims_f = vec2<f32>(textureDimensions(input_texture));
         let coord_f = vec2<f32>(absolute_coord);
-        let v_amount = adjustments.global.vignette_amount;
-        let v_mid = adjustments.global.vignette_midpoint;
-        let v_round = 1.0 - adjustments.global.vignette_roundness;
-        let v_feather = adjustments.global.vignette_feather * 0.5;
-        let aspect = full_dims_f.y / full_dims_f.x;
         let v_center = vec2<f32>(adjustments.global.vignette_center_x, adjustments.global.vignette_center_y);
-        let uv_centered = (coord_f / full_dims_f - v_center) * 2.0;
-        let uv_round = sign(uv_centered) * pow(abs(uv_centered), vec2<f32>(v_round, v_round));
-        let d = length(uv_round * vec2<f32>(1.0, aspect)) * 0.5;
-        let vignette_mask = smoothstep(v_mid - v_feather, v_mid + v_feather, d);
-        if (v_amount < 0.0) {
-            composite_rgb_linear *= (1.0 + v_amount * vignette_mask);
+        if (frame_viewed()) {
+            composite_rgb_linear = apply_vignette_at(composite_rgb_linear, frame_centered(coord_f, full_dims_f, v_center), frame_aspect());
         } else {
-            composite_rgb_linear = mix(composite_rgb_linear, vec3<f32>(1.0), v_amount * vignette_mask);
+            let aspect = full_dims_f.y / full_dims_f.x;
+            let uv_centered = (coord_f / full_dims_f - v_center) * 2.0;
+            composite_rgb_linear = apply_vignette_at(composite_rgb_linear, uv_centered, aspect);
+        }
+        if (effect_shown == EFFECT_VIGNETTE) {
+            influence_weight = effect_weight(unvignetted, composite_rgb_linear, EFFECT_TONE_EV * 3.0);
         }
     }
 
@@ -2170,6 +2244,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 
     base_srgb = apply_filmic_exposure(base_srgb, t_brightness);
 
+    if (influence_kind == INFLUENCE_CURVE) {
+        let channel = (influence_index >> 3u) & 3u;
+        let level = select(get_luma(base_srgb), base_srgb[max(channel, 1u) - 1u], channel > 0u);
+        influence_weight = curve_region_weight(clamp(level, 0.0, 1.0), influence_index);
+    }
     var final_rgb = apply_all_curves(base_srgb, CURVE_SRC_GLOBAL);
 
     for (var i = 0u; has_feature(F_MASKS) && i < adjustments.mask_count; i = i + 1u) {
@@ -2200,7 +2279,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 
     if (has_feature(F_GRAIN) && adjustments.global.grain_amount > 0.0) {
         let coord = vec2<f32>(absolute_coord_i) + 0.5 - full_dims * 0.5;
-        let grain = film_grain(coord, adjustments.global.grain_size, scale, adjustments.global.grain_roughness);
+        let grain = film_grain(grain_position(coord), adjustments.global.grain_size, scale, adjustments.global.grain_roughness);
         let luma = clamp(get_luma(final_rgb), 0.0005, 0.9995);
         let grained = luma / (luma + (1.0 - luma) * exp(-grain * adjustments.global.grain_amount));
         final_rgb += vec3<f32>(grained - luma);
@@ -2209,13 +2288,37 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     final_rgb = output_transform(final_rgb);
 
     if (influence_kind != 0u) {
-        // colour controls: the pixels they act on in their resulting colour, the rest black. Tonal
+        // colour controls: the pixels they act on in their resulting colour, the rest black (the Colour
+        // Mixer: painted over the picture in grey, below). Tonal
         // controls: how strongly, as a light map with a trace of the photo's texture to find one's way,
         // since the pixels Blacks or Shadows act on would otherwise be too dark to read
+        let output_rgb = final_rgb;
         let weight = clamp(influence_weight, 0.0, 1.0);
         let texture = get_luma(clamp(final_rgb, vec3<f32>(0.0), vec3<f32>(1.0)));
         let tone_map = vec3<f32>(weight * (INFLUENCE_TONE_BASE + (1.0 - INFLUENCE_TONE_BASE) * texture));
-        final_rgb = select(final_rgb * weight, tone_map, influence_kind == INFLUENCE_TONE);
+        final_rgb = select(final_rgb * weight, tone_map, influence_kind == INFLUENCE_TONE || influence_kind == INFLUENCE_CURVE);
+        if (influence_kind == INFLUENCE_EFFECT) {
+            // an effect: the picture in grey, dimmed, painted green where the effect changes it
+            final_rgb = mix(vec3<f32>(0.45 * texture), vec3<f32>(0.2, 1.0, 0.25) * (0.55 + 0.45 * texture), weight);
+        }
+        if (influence_kind == INFLUENCE_CLIP) {
+            // the pixels that clip: red at the light end, blue at the dark end, over the picture in grey
+            var clipped = vec3<f32>(0.35 * texture);
+            if (influence_index != 2u && any(output_rgb > vec3<f32>(0.998 * adjustments.global.output_peak))) {
+                clipped = vec3<f32>(1.0, 0.12, 0.1);
+            }
+            if (influence_index != 1u && any(output_rgb < vec3<f32>(0.002))) {
+                clipped = vec3<f32>(0.15, 0.35, 1.0);
+            }
+            final_rgb = clipped;
+        }
+        if (influence_kind == INFLUENCE_HSL) {
+            // a Colour Mixer band: the picture in grey, dimmed, with the band's pixels painted over it as
+            // strongly as the band takes them, in green, or in magenta for the green and aqua bands
+            let band = influence_index / 3u;
+            let paint = select(vec3<f32>(0.2, 1.0, 0.25), vec3<f32>(1.0, 0.2, 0.85), band == 3u || band == 4u);
+            final_rgb = mix(vec3<f32>(0.45 * texture), paint * (0.55 + 0.45 * texture), weight);
+        }
     } else if (adjustments.global.show_clipping == 1u) {
         let HIGHLIGHT_WARNING_COLOR = vec3<f32>(1.0, 0.0, 0.0);
         let SHADOW_WARNING_COLOR = vec3<f32>(0.0, 0.0, 1.0);

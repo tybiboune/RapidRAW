@@ -16,6 +16,7 @@ struct Transform {
     frame_curve: vec4<f32>,
     frame_to_srgb: mat3x3<f32>,
     linear_max: f32,
+    checker: f32,
     peak: vec4<f32>,
     peak_color: vec4<f32>,
     // the focus map: x is 1 while it is the shown photo's, y its number of levels; and the matrix rows
@@ -225,6 +226,18 @@ fn present(color: vec4<f32>) -> vec4<f32> {
     return color;
 }
 
+fn over_checker(color: vec4<f32>, position: vec2<f32>) -> vec4<f32> {
+    if (transform.checker <= 0.0) {
+        return color;
+    }
+    let base = transform.bg_secondary.rgb;
+    let lift = select(-1.0, 1.0, dot(base, SRGB_LUMA_COEFF) < 0.5);
+    let cell = vec2<i32>(floor((position - transform.rect.xy) / transform.checker));
+    let shade = select(0.035, 0.07, ((cell.x + cell.y) & 1) == 1);
+    let tile = clamp(base + lift * shade, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(color.rgb + tile * (1.0 - color.a), 1.0);
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // how many texels of the focus map one screen pixel spans: read first, while every pixel of the quad
@@ -242,7 +255,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if (is_original) {
         return present(sample_layer(original_tex, uv, transform.original_size, transform.original_size));
     }
-    let colour = sample_layer(tex, uv, transform.image_size, transform.texture_size);
+    let colour = over_checker(sample_layer(tex, uv, transform.image_size, transform.texture_size), in.pos.xy);
     // Nothing is marked until the photo's focus map is there and fits the picture shown: marks read some
     // other way first and then replaced would be two different answers in a second.
     if (transform.peak.x <= 0.0 || transform.peak_map.x <= 0.5) {

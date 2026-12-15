@@ -280,6 +280,10 @@ fn with_kernels<T>(device: &Arc<wgpu::Device>, f: impl FnOnce(&Kernels) -> Resul
     f(kernels.as_ref().map_err(|e| anyhow!("{}", e))?)
 }
 
+pub(crate) fn mosaic_domain(raw_image: &RawImage) -> Option<Rect> {
+    active_domain(raw_image, 64)
+}
+
 pub(crate) fn active_domain(raw_image: &RawImage, min_size: usize) -> Option<Rect> {
     let domain = raw_image
         .active_area
@@ -356,7 +360,7 @@ impl<'a> Mosaic<'a> {
             Pattern::XTrans => return None,
         };
 
-        let domain = active_domain(raw_image, 64)?;
+        let domain = mosaic_domain(raw_image)?;
         let black = black_levels(raw_image)?;
         let white = white_level(raw_image);
 
@@ -600,11 +604,10 @@ impl<'a> Mosaic<'a> {
             colors[i / 4][i % 4] = self.colors[i / 6][i % 6] as u32;
         }
         let mut hex = [[0i32; 4]; 36];
-        for row in 0..3 {
-            for col in 0..3 {
-                for k in 0..8 {
+        for (row, hex_row) in self.hex.iter().enumerate() {
+            for (col, offsets) in hex_row.iter().enumerate() {
+                for (k, &[dx, dy]) in offsets.iter().enumerate() {
                     let e = (row * 3 + col) * 8 + k;
-                    let [dx, dy] = self.hex[row][col][k];
                     hex[e / 2][(e % 2) * 2] = dx;
                     hex[e / 2][(e % 2) * 2 + 1] = dy;
                 }

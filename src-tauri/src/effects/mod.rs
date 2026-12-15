@@ -1,11 +1,13 @@
 pub mod ai_retouch;
 pub mod denoise;
 pub mod dodge_burn;
+pub mod effect_map;
 pub mod fog;
 pub mod lens_blur;
 pub mod light;
 pub mod maps;
 pub mod motion_blur;
+pub mod pixelate;
 pub mod relight;
 pub mod renewal;
 pub mod skin;

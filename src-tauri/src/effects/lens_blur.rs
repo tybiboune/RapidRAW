@@ -5,7 +5,10 @@ use crate::render::geometry::GeometryParams;
 use image::GrayImage;
 
 use crate::render::adjustment_utils::is_effect_enabled;
-use crate::render::gpu::compute::{Bind, ComputeEncoder, Grid, Group, KEEP_ZW, Out, Slot, Tex};
+use crate::render::gpu::compute::{
+    Bind, ComputeEncoder, Grid, Group, KEEP_ZW, MapKey, Out, Slot, Tex,
+};
+use crate::render::image_processing::smoothstep;
 
 const EPS: f32 = 4.0e-3;
 
@@ -39,7 +42,7 @@ struct Params {
 
 pub struct LensBlur {
     depth_map: Arc<GrayImage>,
-    map_key: u64,
+    map_key: MapKey,
     max_radius: f32,
     shape: String,
     min_depth: f32,
@@ -61,6 +64,7 @@ pub fn prepare(
     adjustments: &serde_json::Value,
     geometry: Option<&GeometryParams>,
     (w, h): (u32, u32),
+    follow: Option<&crate::retouch::live::LiveRetouch>,
 ) -> Option<LensBlur> {
     if !is_effect_enabled(adjustments, "lensBlur", "lensBlurEnabled") {
         return None;
@@ -73,6 +77,11 @@ pub fn prepare(
         return None;
     }
     let depth_map = crate::effects::maps::resolve_luma_map(depth_b64, adjustments, geometry)?;
+    let (depth_map, map_key) = crate::effects::maps::followed_luma_map(
+        depth_map,
+        crate::effects::maps::effect_map_key(depth_b64, adjustments),
+        follow,
+    );
     if depth_map.width() < 2 || depth_map.height() < 2 || w < 8 || h < 8 {
         return None;
     }
@@ -83,7 +92,7 @@ pub fn prepare(
 
     let get = |key: &str, default: f64| adjustments[key].as_f64().unwrap_or(default) as f32 / 100.0;
     Some(LensBlur {
-        map_key: crate::effects::maps::effect_map_key(depth_b64, adjustments),
+        map_key,
         depth_map,
         max_radius,
         shape: adjustments["lensBlurShape"]
@@ -119,12 +128,6 @@ fn downsample_factor(pixels: usize, max_radius: f32) -> usize {
         ds += 1;
     }
     ds
-}
-
-#[inline(always)]
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0).max(1e-6)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 fn polygon_scale(theta: f32, blades: u32) -> f32 {
@@ -209,7 +212,7 @@ fn bokeh_kernel(radius: f32, shape: &str, diffusion: f32) -> Vec<BokehTap> {
     taps
 }
 
-pub fn encode(enc: &mut ComputeEncoder, job: &LensBlur, src: &Slot, dst: &Slot) {
+pub fn encode(enc: &mut ComputeEncoder, job: &LensBlur, src: &Slot, dst: &Slot, show_map: bool) {
     let (w, h) = src.size;
     let full = (w, h);
     let r32 = wgpu::TextureFormat::R32Float;
@@ -514,6 +517,17 @@ pub fn encode(enc: &mut ComputeEncoder, job: &LensBlur, src: &Slot, dst: &Slot) 
             ..Default::default()
         },
     );
+    // the map asked for while Alt is held on a Lens Blur slider: how large each pixel's blur is, from
+    // sharp (grey) to the largest blur (green)
+    if show_map {
+        crate::effects::effect_map::draw_value(
+            enc,
+            1.0 / params.max_radius.max(1e-3),
+            src,
+            &coc,
+            dst,
+        );
+    }
 }
 
 #[cfg(test)]

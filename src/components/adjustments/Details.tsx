@@ -20,6 +20,8 @@ import AdjustmentSubSection from './AdjustmentSubSection';
 import DxoDenoise from './DxoDenoise';
 import { canvasToolState, useEditorStore } from '../../store/useEditorStore';
 import { selectAiModelDownloadStatus, useProcessStore } from '../../store/useProcessStore';
+import { useVideoKind } from '../../store/videoIntegration';
+import { effectInfluence, sourceInfluence } from '../../utils/influencePreview';
 
 interface DetailsPanelProps {
   adjustments: Adjustments;
@@ -48,6 +50,7 @@ function DetailsPanel({
     state.selectedImage ? state.aiShakeReductionProgress[state.selectedImage.path] : undefined,
   );
   const aiModelDownloadStatus = useProcessStore(selectAiModelDownloadStatus);
+  const isVideo = useVideoKind() !== 'none';
 
   const handleAdjustmentChange = (key: string, value: string) => {
     const numericValue = parseInt(value, 10);
@@ -77,6 +80,7 @@ function DetailsPanel({
         >
           <Slider
             resetKey="sharpness"
+            influence={effectInfluence('sharpness', t('adjustments.details.sharpness'), isForMask)}
             label={t('adjustments.details.sharpness')}
             max={100}
             min={-100}
@@ -88,6 +92,7 @@ function DetailsPanel({
           {!isForMask && (
             <Slider
               resetKey="sharpnessThreshold"
+              influence={effectInfluence('sharpness', t('adjustments.details.threshold'), isForMask)}
               label={t('adjustments.details.threshold')}
               max={80}
               min={0}
@@ -110,6 +115,7 @@ function DetailsPanel({
         >
           <Slider
             resetKey="clarity"
+            influence={effectInfluence('clarity', t('adjustments.details.clarity'), isForMask)}
             label={t('adjustments.details.clarity')}
             max={100}
             min={-100}
@@ -121,6 +127,7 @@ function DetailsPanel({
           />
           <Slider
             resetKey="dehaze"
+            influence={effectInfluence('dehaze', t('adjustments.details.dehaze'), isForMask)}
             label={t('adjustments.details.dehaze')}
             max={100}
             min={-100}
@@ -132,6 +139,7 @@ function DetailsPanel({
           />
           <Slider
             resetKey="structure"
+            influence={effectInfluence('structure', t('adjustments.details.structure'), isForMask)}
             label={t('adjustments.details.structure')}
             max={100}
             min={-100}
@@ -187,7 +195,7 @@ function DetailsPanel({
             value={adjustments.colorNoiseReduction}
             onDragStateChange={onDragStateChange}
           />
-          {!isForMask && (
+          {!isForMask && !isVideo && (
             <div className="mt-2">
               <SpatialEffect
                 enabled={!!adjustments.aiDenoiseEnabled}
@@ -284,82 +292,111 @@ function DetailsPanel({
         </AdjustmentSubSection>
       )}
 
-      {!isForMask && !isAiFree && !hiddenTools.includes('superResolution') && (
+      {!isForMask && !isVideo && !isAiFree && !hiddenTools.includes('enhance') && (
         <AdjustmentSubSection
-          id="superResolution"
-          order={toolOrder.indexOf('superResolution')}
-          title={t('adjustments.details.superResolution')}
+          id="enhance"
+          order={toolOrder.indexOf('enhance')}
+          title={t('adjustments.details.enhance')}
         >
-          <SpatialEffect
-            enabled={!!adjustments.aiUpscaleEnabled}
-            label={t('adjustments.details.aiUpscale')}
-            onToggle={(enabled: boolean) =>
-              setAdjustments((prev: Partial<Adjustments>) => ({
-                ...prev,
-                aiUpscaleEnabled: enabled,
-                // an enlarged picture already carries the upscaler's detail
-                ...(enabled ? { superfocusEnabled: false } : {}),
-              }))
-            }
-          >
-            {aiUpscaleProgress !== undefined ? (
-              <div className="flex flex-col items-center justify-center gap-1 p-4 text-text-secondary text-center">
-                <div className="flex items-center gap-2">
-                  <Loader2 size={16} className="animate-spin shrink-0" />
-                  <Text variant={TextVariants.label}>
-                    {aiModelDownloadStatus ? t('editor.masks.settings.aiModelDownloading') : t('editor.ai.upscaling')}
+          <div className="space-y-3">
+            <SpatialEffect
+              enabled={!!adjustments.shakeReductionEnabled}
+              label={t('adjustments.details.shakeReduction')}
+              onToggle={(enabled: boolean) =>
+                setAdjustments((prev: Partial<Adjustments>) => ({ ...prev, shakeReductionEnabled: enabled }))
+              }
+            >
+              {aiShakeReductionProgress !== undefined ? (
+                <div className="flex flex-col items-center justify-center gap-1 p-4 text-text-secondary text-center">
+                  <div className="flex items-center gap-2">
+                    <Loader2 size={16} className="animate-spin shrink-0" />
+                    <Text variant={TextVariants.label}>
+                      {aiModelDownloadStatus
+                        ? t('editor.masks.settings.aiModelDownloading')
+                        : t('editor.ai.reducingShake')}
+                    </Text>
+                  </div>
+                  <Text variant={TextVariants.small} className="text-accent">
+                    {aiModelDownloadStatus || `${Math.round(aiShakeReductionProgress * 100)}%`}
                   </Text>
                 </div>
-                <Text variant={TextVariants.small} className="text-accent">
-                  {aiModelDownloadStatus || `${Math.round(aiUpscaleProgress * 100)}%`}
+              ) : (
+                <Text variant={TextVariants.small} className="text-text-secondary">
+                  {t('adjustments.details.shakeReductionHint')}
                 </Text>
-              </div>
-            ) : (
-              <>
-                <div className="space-y-1">
-                  <div className="flex gap-1">
-                    {[2, 4].map((factor) => (
-                      <button
-                        key={factor}
-                        type="button"
-                        onClick={() => handleAdjustmentChange(DetailsAdjustment.AiUpscaleFactor, String(factor))}
-                        className={`flex-1 rounded-md px-2 py-1 text-xs transition-colors ${
-                          (adjustments.aiUpscaleFactor ?? 2) === factor
-                            ? 'bg-card-active text-primary'
-                            : 'bg-surface text-text-secondary hover:bg-card-active/60'
-                        }`}
-                      >
-                        {`×${factor}`}
-                      </button>
-                    ))}
-                  </div>
-                  {(adjustments.aiUpscaleFactor ?? 2) === 4 && (
-                    <Text variant={TextVariants.small} className="text-text-secondary">
-                      {t('adjustments.details.aiUpscaleFactorNote')}
+              )}
+            </SpatialEffect>
+            <SpatialEffect
+              enabled={!!adjustments.aiUpscaleEnabled}
+              label={t('adjustments.details.aiUpscale')}
+              onToggle={(enabled: boolean) =>
+                setAdjustments((prev: Partial<Adjustments>) => ({
+                  ...prev,
+                  aiUpscaleEnabled: enabled,
+                  // an enlarged picture already carries the upscaler's detail
+                  ...(enabled ? { superfocusEnabled: false } : {}),
+                }))
+              }
+            >
+              {aiUpscaleProgress !== undefined ? (
+                <div className="flex flex-col items-center justify-center gap-1 p-4 text-text-secondary text-center">
+                  <div className="flex items-center gap-2">
+                    <Loader2 size={16} className="animate-spin shrink-0" />
+                    <Text variant={TextVariants.label}>
+                      {aiModelDownloadStatus ? t('editor.masks.settings.aiModelDownloading') : t('editor.ai.upscaling')}
                     </Text>
-                  )}
+                  </div>
+                  <Text variant={TextVariants.small} className="text-accent">
+                    {aiModelDownloadStatus || `${Math.round(aiUpscaleProgress * 100)}%`}
+                  </Text>
                 </div>
-                <Slider
-                  resetKey="aiUpscaleDetail"
-                  label={t('adjustments.details.aiUpscaleDetail')}
-                  max={100}
-                  min={0}
-                  defaultValue={30}
-                  onChange={(e: SliderChangeEvent) =>
-                    handleAdjustmentChange(DetailsAdjustment.AiUpscaleDetail, String(e.target.value))
-                  }
-                  step={1}
-                  value={adjustments.aiUpscaleDetail ?? 30}
-                  onDragStateChange={onDragStateChange}
-                  fillOrigin="min"
-                />
-              </>
-            )}
-          </SpatialEffect>
+              ) : (
+                <>
+                  <div className="space-y-1">
+                    <div className="flex gap-1">
+                      {[2, 4].map((factor) => (
+                        <button
+                          key={factor}
+                          type="button"
+                          onClick={() => handleAdjustmentChange(DetailsAdjustment.AiUpscaleFactor, String(factor))}
+                          className={`flex-1 rounded-md px-2 py-1 text-xs transition-colors ${
+                            (adjustments.aiUpscaleFactor ?? 2) === factor
+                              ? 'bg-card-active text-primary'
+                              : 'bg-surface text-text-secondary hover:bg-card-active/60'
+                          }`}
+                        >
+                          {`×${factor}`}
+                        </button>
+                      ))}
+                    </div>
+                    {(adjustments.aiUpscaleFactor ?? 2) === 4 && (
+                      <Text variant={TextVariants.small} className="text-text-secondary">
+                        {t('adjustments.details.aiUpscaleFactorNote')}
+                      </Text>
+                    )}
+                  </div>
+                  <Slider
+                    resetKey="aiUpscaleDetail"
+                    label={t('adjustments.details.aiUpscaleDetail')}
+                    max={100}
+                    min={0}
+                    defaultValue={30}
+                    onChange={(e: SliderChangeEvent) =>
+                      handleAdjustmentChange(DetailsAdjustment.AiUpscaleDetail, String(e.target.value))
+                    }
+                    step={1}
+                    value={adjustments.aiUpscaleDetail ?? 30}
+                    onDragStateChange={onDragStateChange}
+                    fillOrigin="min"
+                  />
+                </>
+              )}
+            </SpatialEffect>
+          </div>
         </AdjustmentSubSection>
       )}
 
-      {!isForMask && !isAiFree && !hiddenTools.includes('superfocus') && (
+      {!isForMask && !isVideo && !isAiFree && !hiddenTools.includes('superfocus') && (
         <AdjustmentSubSection
           id="superfocus"
           order={toolOrder.indexOf('superfocus')}
@@ -418,6 +455,11 @@ function DetailsPanel({
                 </div>
                 <Slider
                   resetKey="superfocusAmount"
+                  influence={sourceInfluence(
+                    'superfocus',
+                    `${t('adjustments.details.superfocus')} · ${t('adjustments.details.superfocusAmount')}`,
+                    isForMask,
+                  )}
                   label={t('adjustments.details.superfocusAmount')}
                   max={100}
                   min={0}
@@ -431,42 +473,6 @@ function DetailsPanel({
                   fillOrigin="min"
                 />
               </>
-            )}
-          </SpatialEffect>
-        </AdjustmentSubSection>
-      )}
-
-      {!isForMask && !isAiFree && !hiddenTools.includes('shakeReduction') && (
-        <AdjustmentSubSection
-          id="shakeReduction"
-          order={toolOrder.indexOf('shakeReduction')}
-          title={t('adjustments.details.shakeReduction')}
-        >
-          <SpatialEffect
-            enabled={!!adjustments.shakeReductionEnabled}
-            label={t('adjustments.details.reduceShake')}
-            onToggle={(enabled: boolean) =>
-              setAdjustments((prev: Partial<Adjustments>) => ({ ...prev, shakeReductionEnabled: enabled }))
-            }
-          >
-            {aiShakeReductionProgress !== undefined ? (
-              <div className="flex flex-col items-center justify-center gap-1 p-4 text-text-secondary text-center">
-                <div className="flex items-center gap-2">
-                  <Loader2 size={16} className="animate-spin shrink-0" />
-                  <Text variant={TextVariants.label}>
-                    {aiModelDownloadStatus
-                      ? t('editor.masks.settings.aiModelDownloading')
-                      : t('editor.ai.reducingShake')}
-                  </Text>
-                </div>
-                <Text variant={TextVariants.small} className="text-accent">
-                  {aiModelDownloadStatus || `${Math.round(aiShakeReductionProgress * 100)}%`}
-                </Text>
-              </div>
-            ) : (
-              <Text variant={TextVariants.small} className="text-text-secondary">
-                {t('adjustments.details.shakeReductionHint')}
-              </Text>
             )}
           </SpatialEffect>
         </AdjustmentSubSection>

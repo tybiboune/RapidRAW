@@ -29,6 +29,7 @@ import {
   Trash2,
   Users,
   Layers,
+  Layers2,
   Crop,
   Save,
   Wrench,
@@ -43,6 +44,7 @@ import CreateFolderModal from '../../modals/CreateFolderModal';
 import RenameFolderModal from '../../modals/RenameFolderModal';
 import Button from '../../ui/Button';
 import Text from '../../ui/Text';
+import PanelHeader from '../../ui/PanelHeader';
 import Slider from '../../ui/Slider';
 import { TextColors, TextVariants, TextWeights } from '../../../types/typography';
 import { Adjustments, INITIAL_ADJUSTMENTS, ADJUSTMENT_GROUPS, MaskContainer } from '../../../utils/adjustments';
@@ -53,8 +55,18 @@ import { hasAiSubMasks, mergeAiMaskResults, stripAiMaskResults } from '../../../
 import { Invokes } from '../../../types/invokes';
 import { OPTION_SEPARATOR, type Option } from '../../../types/ui';
 import { Preset } from '../../../types/editor';
-import { useEditorStore } from '../../../store/useEditorStore';
+import { takeHistoryRecord, useEditorStore } from '../../../store/useEditorStore';
 import { debouncedSave, useEditorActions, useHoverPreview } from '../../../hooks/useEditorActions';
+import {
+  MenuEntry,
+  clearPresetSource,
+  editorMenu,
+  routeLookPatch,
+  routeSelectionLook,
+  useEditorTargetId,
+  useInstalledFrame,
+  usePresetSource,
+} from '../../../store/videoIntegration';
 
 interface DroppableFolderItemProps {
   children: any;
@@ -193,14 +205,18 @@ const evaluateCurveY = (curve: Array<{ x: number; y: number }>, targetX: number)
   return targetX;
 };
 
-const applyPresetAdjustments = (adjustments: Adjustments, preset: Preset): Adjustments => {
+const presetPatch = (preset: Preset): Partial<Adjustments> => {
   const presetMasks = preset.adjustments.masks || [];
   return {
-    ...adjustments,
     ...preset.adjustments,
     ...(hasAiSubMasks(presetMasks) ? { masks: stripAiMaskResults(presetMasks) } : {}),
   };
 };
+
+const applyPresetAdjustments = (adjustments: Adjustments, preset: Preset): Adjustments => ({
+  ...adjustments,
+  ...presetPatch(preset),
+});
 
 const mixAdjustments = (presetObj: any, intensity: number, initialObj: any = INITIAL_ADJUSTMENTS): any => {
   const fraction = intensity / 100;
@@ -590,6 +606,11 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
   const { t } = useTranslation();
   const selectedImage = useEditorStore((s) => s.selectedImage);
   const adjustments = useEditorStore((s) => s.adjustments);
+  const editorTarget = useEditorTargetId();
+  const previewKey = selectedImage ? `${selectedImage.path}#${editorTarget ?? ''}` : null;
+  const installedFrame = useInstalledFrame();
+  const previewSource = previewKey && installedFrame !== null ? `${previewKey}@${installedFrame}` : previewKey;
+  const presetSource = usePresetSource((s) => s.source);
   const setEditor = useEditorStore((s) => s.setEditor);
   const { setAdjustments } = useEditorActions();
   const hoverPreview = useHoverPreview();
@@ -609,7 +630,7 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
     renameItem,
     reorderItems,
     sortAllPresetsAlphabetically,
-  } = usePresets(adjustments);
+  } = usePresets(presetSource ?? adjustments);
   const { showContextMenu } = useContextMenu();
   const [previews, setPreviews] = useState<Record<string, string | null>>({});
   const [configureModalState, setConfigureModalState] = useState<ModalState>({ isOpen: false, preset: null });
@@ -630,8 +651,18 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
   expandedFoldersRef.current = expandedFolders;
   const previewQueue = useRef<Array<any>>([]);
   const isProcessingQueue = useRef(false);
-  const currentImagePathRef = useRef<string | null>(selectedImage?.path || null);
+  const previewKeyRef = useRef<string | null>(previewSource);
+  const targetKeyRef = useRef<string | null>(previewKey);
   const hiddenPresetMasks = useRef<Array<MaskContainer> | null>(null);
+
+  useEffect(() => {
+    if (presetSource) setConfigureModalState({ isOpen: true, preset: null });
+  }, [presetSource]);
+
+  const closeConfigureModal = () => {
+    setConfigureModalState({ isOpen: false, preset: null });
+    clearPresetSource();
+  };
 
   const handleDragStateChange = useCallback(
     (isDragging: boolean) => {
@@ -727,7 +758,7 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
     isProcessingQueue.current = true;
 
     while (previewQueue.current.length > 0) {
-      const itemPath = currentImagePathRef.current;
+      const itemPath = previewKeyRef.current;
 
       const item = previewQueue.current.shift();
       if (!item) break;
@@ -747,7 +778,7 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
           jsAdjustments: fullPresetAdjustments,
         });
 
-        if (itemPath !== currentImagePathRef.current) {
+        if (itemPath !== previewKeyRef.current) {
           continue;
         }
 
@@ -763,7 +794,7 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
       } catch (error) {
         const errStr = String(error);
         if (errStr.includes('No original image loaded') || errStr.includes('cancelled')) {
-          if (itemPath !== currentImagePathRef.current) {
+          if (itemPath !== previewKeyRef.current) {
             continue;
           }
           previewQueue.current = [];
@@ -771,7 +802,7 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
         }
 
         console.error(`Failed to generate preview for preset ${preset.name}:`, error);
-        if (itemPath === currentImagePathRef.current) {
+        if (itemPath === previewKeyRef.current) {
           setPreviews((prev: Record<string, string | null>) => ({ ...prev, [preset.id]: null }));
         }
       }
@@ -814,7 +845,7 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
         return;
       }
 
-      const pathAtStart = currentImagePathRef.current;
+      const pathAtStart = previewKeyRef.current;
 
       try {
         const fullPresetAdjustments: any = { ...INITIAL_ADJUSTMENTS, ...preset.adjustments };
@@ -822,7 +853,7 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
           jsAdjustments: fullPresetAdjustments,
         });
 
-        if (pathAtStart !== currentImagePathRef.current) return;
+        if (pathAtStart !== previewKeyRef.current) return;
 
         const blob = new Blob([new Uint8Array(imageData)], { type: 'image/jpeg' });
         const url = URL.createObjectURL(blob);
@@ -838,7 +869,7 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
         const errStr = String(error);
         if (!errStr.includes('No original image loaded') && !errStr.includes('cancelled')) {
           console.error(`Failed to generate preview for preset ${preset.name}:`, error);
-          if (pathAtStart === currentImagePathRef.current) {
+          if (pathAtStart === previewKeyRef.current) {
             setPreviews((prev: Record<string, string | null>) => ({ ...prev, [preset.id]: null }));
           }
         }
@@ -881,9 +912,9 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
   }, [selectedImage?.isReady, presets, enqueuePreviews]);
 
   useEffect(() => {
-    const isPathChanged = selectedImage?.path !== currentImagePathRef.current;
+    const isKeyChanged = previewSource !== previewKeyRef.current;
 
-    if (isPathChanged || !selectedImage?.isReady) {
+    if (isKeyChanged || !selectedImage?.isReady) {
       Object.values(previewsRef.current).forEach((url) => {
         if (url && url.startsWith('blob:')) {
           URL.revokeObjectURL(url);
@@ -896,11 +927,14 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
       setPreviews({});
       setFolderPreviewsGenerated(new Set<string>());
 
-      setActivePresetId(null);
-      setBaseAdjustments(null);
+      if (previewKey !== targetKeyRef.current || !selectedImage?.isReady) {
+        setActivePresetId(null);
+        setBaseAdjustments(null);
+        targetKeyRef.current = previewKey;
+      }
 
-      if (isPathChanged && selectedImage?.path) {
-        currentImagePathRef.current = selectedImage.path;
+      if (isKeyChanged && previewSource) {
+        previewKeyRef.current = previewSource;
       }
     }
 
@@ -912,7 +946,8 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
     }
   }, [
     selectedImage?.isReady,
-    selectedImage?.path,
+    previewKey,
+    previewSource,
     presets.length,
     generateRootPreviews,
     generateFolderPreviews,
@@ -920,12 +955,17 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
   ]);
 
   const resolvePresetAiMasks = useCallback(
-    (presetMasks: Array<MaskContainer>) => {
-      const path = useEditorStore.getState().selectedImage?.path;
+    (presetName: string) => {
+      const { selectedImage, adjustments: applied } = useEditorStore.getState();
+      const path = selectedImage?.path;
       if (!path) return;
 
       debouncedSave.flush();
-      invoke(Invokes.ApplyAdjustmentsToPaths, { paths: [path], adjustments: { masks: presetMasks } })
+      invoke(Invokes.ApplyAdjustmentsToPaths, {
+        paths: [path],
+        adjustments: applied,
+        ...(takeHistoryRecord(applied) ?? { historyKind: 'preset', historyLabel: presetName }),
+      })
         .then(() => invoke<any>(Invokes.LoadMetadata, { path }))
         .then((meta) => {
           if (!meta?.adjustments?.masks || useEditorStore.getState().selectedImage?.path !== path) return;
@@ -953,6 +993,8 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
     hoverPreview.show(null);
     hiddenPresetMasks.current = null;
 
+    if (routeLookPatch(presetPatch(preset))) return;
+
     if (activePresetId === preset.id) {
       setActivePresetId(null);
       if (baseAdjustments) {
@@ -966,15 +1008,15 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
     setActivePresetId(preset.id);
     setPresetIntensity(100);
 
-    const presetMasks = preset.adjustments.masks || [];
-    if (hasAiSubMasks(presetMasks)) {
-      resolvePresetAiMasks(presetMasks);
-    }
-
     setAdjustments(
       (prevAdjustments: Adjustments) => applyPresetAdjustments(prevAdjustments, preset),
       `${t('editor.presets.types.preset')}: ${preset.name}`,
+      { historyKind: 'preset', historyLabel: preset.name },
     );
+
+    if (hasAiSubMasks(preset.adjustments.masks || [])) {
+      resolvePresetAiMasks(preset.name);
+    }
   };
 
   const handleIntensityChange = useCallback(
@@ -982,6 +1024,7 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
       setPresetIntensity(intensity);
       const { masks: presetMasks, ...presetAdjustments } = preset.adjustments;
       const mixed = mixAdjustments(presetAdjustments, intensity, getDefaultAdjustments());
+      let resolveMasks = false;
 
       if (presetMasks !== undefined) {
         const currentMasks = useEditorStore.getState().adjustments.masks;
@@ -991,9 +1034,7 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
         } else if (hiddenPresetMasks.current || !currentMasks?.length) {
           const restoredMasks = hiddenPresetMasks.current || stripAiMaskResults(presetMasks);
           hiddenPresetMasks.current = null;
-          if (hasAiSubMasks(restoredMasks, true)) {
-            resolvePresetAiMasks(presetMasks);
-          }
+          resolveMasks = hasAiSubMasks(restoredMasks, true);
           mixed.masks = restoredMasks;
         }
       }
@@ -1002,6 +1043,7 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
         ...prev,
         ...mixed,
       }));
+      if (resolveMasks) resolvePresetAiMasks(preset.name);
     },
     [setAdjustments, resolvePresetAiMasks],
   );
@@ -1029,7 +1071,7 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
         await generateSinglePreview(newPreset);
       }
     }
-    setConfigureModalState({ isOpen: false, preset: null });
+    closeConfigureModal();
   };
 
   const handleAddFolder = (name: string) => {
@@ -1253,7 +1295,7 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
     const isFolder = !!item.folder;
     const data = isFolder ? item.folder : item.preset;
 
-    let options: Option[];
+    let options: Array<MenuEntry>;
     if (isFolder) {
       options = [
         {
@@ -1276,6 +1318,13 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
       ];
     } else {
       options = [
+        {
+          projectOnly: true,
+          icon: Layers2,
+          label: t('video.presets.applyToSelection'),
+          onClick: () => routeSelectionLook(presetPatch(data as Preset)),
+        },
+        { projectOnly: true, type: OPTION_SEPARATOR },
         {
           icon: Save,
           label: t('editor.presets.menu.overwrite'),
@@ -1319,7 +1368,7 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
       ];
     }
 
-    showContextMenu(event.clientX, event.clientY, options);
+    showContextMenu(event.clientX, event.clientY, editorMenu(options));
   };
 
   const handleBackgroundContextMenu = (event: any) => {
@@ -1355,42 +1404,39 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
   return (
     <DndContext id="presets-panel-dnd" sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
       <div className="flex flex-col h-full">
-        <div className="p-3 flex justify-between items-center shrink-0 border-b border-surface">
-          <Text variant={TextVariants.title}>{t('editor.presets.title')}</Text>
-          <div className="flex items-center gap-1">
-            <button
-              className="p-2 rounded-full hover:bg-surface transition-colors"
-              onClick={onNavigateToCommunity}
-              data-tooltip={t('editor.presets.tooltips.explore')}
-            >
-              <Users size={18} />
-            </button>
-            <button
-              className="p-2 rounded-full hover:bg-surface transition-colors"
-              disabled={isLoading}
-              onClick={handleImportPresets}
-              data-tooltip={t('editor.presets.tooltips.import')}
-            >
-              <FileUp size={18} />
-            </button>
-            <button
-              className="p-2 rounded-full hover:bg-surface transition-colors"
-              disabled={presets.length === 0 || isLoading}
-              onClick={handleExportAllPresets}
-              data-tooltip={t('editor.presets.tooltips.export')}
-            >
-              <FileDown size={18} />
-            </button>
-            <button
-              className="p-2 rounded-full hover:bg-surface transition-colors"
-              disabled={isLoading}
-              onClick={() => setConfigureModalState({ isOpen: true, preset: null })}
-              data-tooltip={t('editor.presets.tooltips.saveNew')}
-            >
-              <Plus size={18} />
-            </button>
-          </div>
-        </div>
+        <PanelHeader title={t('editor.presets.title')}>
+          <button
+            className="p-2 rounded-full hover:bg-surface transition-colors"
+            onClick={onNavigateToCommunity}
+            data-tooltip={t('editor.presets.tooltips.explore')}
+          >
+            <Users size={18} />
+          </button>
+          <button
+            className="p-2 rounded-full hover:bg-surface transition-colors"
+            disabled={isLoading}
+            onClick={handleImportPresets}
+            data-tooltip={t('editor.presets.tooltips.import')}
+          >
+            <FileUp size={18} />
+          </button>
+          <button
+            className="p-2 rounded-full hover:bg-surface transition-colors"
+            disabled={presets.length === 0 || isLoading}
+            onClick={handleExportAllPresets}
+            data-tooltip={t('editor.presets.tooltips.export')}
+          >
+            <FileDown size={18} />
+          </button>
+          <button
+            className="p-2 rounded-full hover:bg-surface transition-colors"
+            disabled={isLoading}
+            onClick={() => setConfigureModalState({ isOpen: true, preset: null })}
+            data-tooltip={t('editor.presets.tooltips.saveNew')}
+          >
+            <Plus size={18} />
+          </button>
+        </PanelHeader>
 
         <RootDroppableArea onContextMenu={handleBackgroundContextMenu}>
           {!selectedImage ? (
@@ -1505,7 +1551,7 @@ export default function PresetsPanel({ onNavigateToCommunity }: PresetsPanelProp
         <ConfigurePresetModal
           isOpen={configureModalState.isOpen}
           initialPreset={configureModalState.preset}
-          onClose={() => setConfigureModalState({ isOpen: false, preset: null })}
+          onClose={closeConfigureModal}
           onSave={handleSaveConfiguredPreset}
         />
         <CreateFolderModal

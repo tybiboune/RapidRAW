@@ -6,7 +6,7 @@ use crate::app::state::{
 use crate::render::adjustment_utils::hydrate_adjustments;
 use crate::render::analytics::{calculate_histogram, calculate_waveform, encode_analytics_packet};
 use crate::render::cache_utils::{
-    calculate_full_job_hash, calculate_patch_hash, calculate_transform_hash,
+    calculate_base_hash, calculate_full_job_hash, calculate_transform_hash,
 };
 use crate::render::gpu::context::get_or_init_gpu_context;
 use crate::render::gpu::display::{self, DisplayLayer};
@@ -76,7 +76,7 @@ fn process_preview_job(
     let gain_weight = gain.as_ref().map_or(0.0, |(_, weight)| *weight).to_bits();
     let content = FrameContent {
         job_hash: calculate_full_job_hash(&loaded_image.path, &adjustments_json),
-        patch_hash: calculate_patch_hash(&adjustments_json),
+        patch_hash: calculate_base_hash(&adjustments_json),
         render,
     };
     // the affected-areas view is not the photo: the viewer window and the histogram keep the last one
@@ -93,47 +93,15 @@ fn process_preview_job(
     }
 
     hydrate_adjustments(&state, &mut adjustments_json);
+    crate::video::frame_adjustments(app_handle, &loaded_image, &mut adjustments_json);
+    crate::masks::anchor::resolve_loaded(&mut adjustments_json, &loaded_image, None);
     let adjustments_clone = adjustments_json;
 
-    if let Some(patches) = adjustments_clone
-        .get("aiPatches")
-        .and_then(|v| v.as_array())
-        .filter(|patches| !patches.is_empty())
-    {
-        let summary: Vec<String> = patches
-            .iter()
-            .map(|patch| {
-                let color_len = patch
-                    .get("patchData")
-                    .and_then(|data| data.get("color"))
-                    .and_then(|color| color.as_str())
-                    .map_or(0, str::len);
-                format!(
-                    "{}:visible={},loading={},color={}",
-                    patch.get("id").and_then(|v| v.as_str()).unwrap_or("?"),
-                    patch
-                        .get("visible")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(true),
-                    patch
-                        .get("isLoading")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false),
-                    color_len
-                )
-            })
-            .collect();
-        log::info!(
-            "[patch-trace] render: skin={} patches=[{}] patch_hash={:x}",
-            adjustments_clone["skinEnabled"].as_bool().unwrap_or(false),
-            summary.join("; "),
-            content.patch_hash
-        );
+    if !crate::decode::formats::is_video_file(&loaded_image.path) {
+        crate::ai::shake_reduction::ensure_generated(app_handle, &loaded_image, &adjustments_clone);
+        crate::ai::denoise::ensure_generated(app_handle, &loaded_image, &adjustments_clone);
+        crate::ai::upscale::ensure_generated(app_handle, &loaded_image, &adjustments_clone);
     }
-
-    crate::ai::shake_reduction::ensure_generated(app_handle, &loaded_image, &adjustments_clone);
-    crate::ai::denoise::ensure_generated(app_handle, &loaded_image, &adjustments_clone);
-    crate::ai::upscale::ensure_generated(app_handle, &loaded_image, &adjustments_clone);
 
     let new_transform_hash = calculate_transform_hash(&adjustments_clone);
     let live_quality = settings.live_preview_quality.as_deref().unwrap_or("high");
@@ -238,6 +206,16 @@ fn process_preview_job(
         preview.scale
     };
     let unscaled_crop_offset = preview.unscaled_crop_offset;
+    let processing_source = processing_source
+        .retouched(
+            effective_scale,
+            (
+                unscaled_crop_offset.0 * effective_scale,
+                unscaled_crop_offset.1 * effective_scale,
+            ),
+            is_raw,
+        )
+        .with_footage(loaded_image.footage);
 
     let pixel_roi = if is_interactive {
         roi.map(|(nx, ny, nw, nh)| crate::render::gpu::processor::Roi {
@@ -253,6 +231,7 @@ fn process_preview_job(
     let editor_render = EditorRender::prepare(
         &state,
         &loaded_image,
+        &processing_source,
         &adjustments_clone,
         (preview_width, preview_height),
         effective_scale,
@@ -310,12 +289,16 @@ fn process_preview_job(
         PreviewTarget::Viewer => "viewer_preview",
     };
 
+    let cutout = (use_wgpu_renderer && layer == DisplayLayer::Edited)
+        .then(|| editor_render.cutout(&context, &adjustments_clone))
+        .flatten();
     let display_output = use_wgpu_renderer.then_some(crate::render::gpu::display::DisplayOutput {
         target,
         layer,
         to_viewer,
         content: crate::render::gpu::display::display_content_key(&loaded_image.path),
         precision: display::frame_precision(render.output_space, render.headroom),
+        cutout: cutout.as_ref(),
     });
     let render = |analytics| {
         crate::render::gpu::output::process_and_get_dynamic_image_with_analytics(
@@ -611,6 +594,14 @@ pub fn start_preview_worker(app_handle: tauri::AppHandle) {
                         latest[slot] = Some(job);
                     }
                     PreviewTask::Viewer => viewer_pending = true,
+                    PreviewTask::InstallFrame(frame, load_epoch, installed) => {
+                        let done = crate::video::install_frame(
+                            &app_handle.state::<AppState>(),
+                            frame,
+                            load_epoch,
+                        );
+                        let _ = installed.send(done);
+                    }
                 }
             }
 

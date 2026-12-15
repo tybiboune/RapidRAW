@@ -455,6 +455,100 @@ pub(crate) fn box_report(
     report
 }
 
+pub struct FittedFace {
+    landmarks: Vec<[f32; 2]>,
+    center: [f32; 2],
+    angle: f32,
+    size: f32,
+}
+
+fn eye_aspect(landmarks: &[[f32; 2]], corners: [usize; 2], lids: [[usize; 2]; 2]) -> f32 {
+    let distance = |a: usize, b: usize| {
+        (landmarks[a][0] - landmarks[b][0]).hypot(landmarks[a][1] - landmarks[b][1])
+    };
+    let height: f32 = lids
+        .iter()
+        .map(|&[upper, lower]| distance(upper, lower))
+        .sum();
+    height / (2.0 * distance(corners[0], corners[1])).max(f32::EPSILON)
+}
+
+impl FittedFace {
+    pub fn eye_openness(&self) -> f32 {
+        let right = eye_aspect(&self.landmarks, [33, 133], [[160, 144], [158, 153]]);
+        let left = eye_aspect(&self.landmarks, [362, 263], [[385, 380], [387, 373]]);
+        right.max(left)
+    }
+
+    pub fn size(&self) -> f32 {
+        self.size
+    }
+
+    pub fn eye_bounds(&self) -> ([f32; 2], [f32; 2]) {
+        let eyes: Vec<[f32; 2]> = RIGHT_EYE
+            .iter()
+            .chain(&LEFT_EYE)
+            .map(|&i| self.landmarks[i])
+            .collect();
+        bounds(&eyes)
+    }
+}
+
+pub fn fit_faces(
+    rgb: &RgbImage,
+    detections: &[(f32, [f32; 4])],
+    landmark_session: &Mutex<Session>,
+    base_angle: f32,
+) -> Result<Vec<FittedFace>> {
+    let (width, height) = rgb.dimensions();
+    let mut boxes: Vec<[f32; 4]> = Vec::new();
+    for (_, b) in detections {
+        let b = [
+            b[0] * width as f32,
+            b[1] * height as f32,
+            b[2] * width as f32,
+            b[3] * height as f32,
+        ];
+        if !boxes
+            .iter()
+            .any(|kept| box_overlap(kept, &b) > DUPLICATE_BOX_OVERLAP)
+        {
+            boxes.push(b);
+        }
+    }
+
+    let mut faces: Vec<FittedFace> = Vec::new();
+    for face_box in boxes {
+        let mut fitted = None;
+        for quarter in 0..4 {
+            let angle = base_angle + quarter as f32 * FRAC_PI_2;
+            let (landmarks, score, angle) = fit_landmarks(landmark_session, rgb, face_box, angle)?;
+            if score >= FACE_PRESENCE_THRESHOLD {
+                fitted = Some((landmarks, angle));
+                break;
+            }
+        }
+        let Some((landmarks, angle)) = fitted else {
+            continue;
+        };
+
+        let (center, size) = upright_extent(&landmarks, angle);
+        if faces.iter().any(|face| {
+            (face.center[0] - center[0]).hypot(face.center[1] - center[1])
+                < DUPLICATE_FACE_DISTANCE * size.max(face.size)
+        }) {
+            continue;
+        }
+        faces.push(FittedFace {
+            landmarks,
+            center,
+            angle,
+            size,
+        });
+    }
+    Ok(faces)
+}
+
 /// Finds the faces in `detections` (the detector's boxes, strongest first). A box over `face_score` is a
 /// face if the face points fit in it, or, failing that, in one of the other boxes over the same place,
 /// whatever their score (see BOXES_TRIED_PER_FACE).

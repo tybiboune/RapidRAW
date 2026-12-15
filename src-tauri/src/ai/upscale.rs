@@ -19,12 +19,23 @@ const MODEL_TAG_4X: &str = "upscale4-realplksr-v2";
 /// The longest side an upscaled picture may have: the render works on GPU textures, which most cards cap
 /// at this many pixels. A picture that would come out larger is upscaled two times instead of four.
 const MAX_OUTPUT_SIDE: u32 = 16384;
-const SUPERFOCUS_TAG: &str = "-superfocus-v1";
+const SUPERFOCUS_TAG: &str = "-superfocus-v2";
 /// Superfocus upscales the picture this many rows at a time, with this much of the picture either side
 /// for the network to see, and brings each band straight back down: a 24 MP picture four times larger
 /// would be about 5 GB whole.
 const SUPERFOCUS_BAND: u32 = 256;
 const SUPERFOCUS_MARGIN: u32 = 16;
+/// After the network has cleaned the picture, the lens's own blur is taken out of it: Richardson-Lucy
+/// deconvolution of a small gaussian, this wide and this many times. The cleaned picture is what is
+/// deconvolved, so the grain the network took away is not drawn back up.
+const DECONV_SIGMA: f32 = 0.9;
+const DECONV_STEPS: usize = 12;
+/// How far past the darkest and brightest of its 3x3 neighbours in the picture it came from a pixel may
+/// go, as a share of that range: more draws light and dark outlines along strong edges.
+const DECONV_OVERSHOOT: f32 = 0.1;
+/// Deconvolved this many rows at a time, with this much either side, so that no band's edge shows.
+const DECONV_BAND: usize = 512;
+const DECONV_MARGIN: usize = 64;
 const GAMMA: f32 = 2.2;
 const DETAIL_GAIN: f32 = 1.5;
 const DETAIL_NOISE_FLOOR: f32 = 2.0;
@@ -156,7 +167,8 @@ fn key(path: &str, denoise: Option<DenoiseMethod>, plan: Plan) -> String {
 }
 
 /// What the picture is made of before it is upscaled, beyond its development and denoise: the negative
-/// conversion, the skin renewal and the brushed repairs. None when none of them changes anything.
+/// conversion and the skin renewal. None when neither changes anything. (The brushed repairs are drawn
+/// over the upscaled picture by the live retouch layer.)
 fn content_tag(adjustments: &serde_json::Value) -> Option<u64> {
     use std::hash::{Hash, Hasher};
     if !crate::decode::image_loader::has_content_steps(adjustments) {
@@ -165,7 +177,7 @@ fn content_tag(adjustments: &serde_json::Value) -> Option<u64> {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     if let Some(all) = adjustments.as_object() {
         for (name, value) in all {
-            // the negative's settings, and where the repairs' masks fall on the turned or cropped picture
+            // the negative's settings, and the turn or crop the skin renewal's face masks follow
             let geometry = matches!(
                 name.as_str(),
                 "orientationSteps" | "flipHorizontal" | "flipVertical" | "rotation" | "crop"
@@ -177,18 +189,6 @@ fn content_tag(adjustments: &serde_json::Value) -> Option<u64> {
         }
     }
     crate::effects::skin_method::hash_inputs(adjustments, &mut hasher, false);
-    // only the repairs that show and have a result: one still being made, or hidden, changes nothing,
-    // and its flags must not set the upscaler going again
-    for patch in adjustments["aiPatches"].as_array().into_iter().flatten() {
-        let visible = patch["visible"].as_bool().unwrap_or(true);
-        let data = &patch["patchData"];
-        if visible && data["color"].as_str().is_some_and(|c| !c.is_empty()) {
-            patch["id"].to_string().hash(&mut hasher);
-            data.to_string().hash(&mut hasher);
-            patch["subMasks"].to_string().hash(&mut hasher);
-            patch["invert"].to_string().hash(&mut hasher);
-        }
-    }
     Some(hasher.finish())
 }
 
@@ -200,7 +200,8 @@ fn content_key(path: &str, denoise: Option<DenoiseMethod>, plan: Plan, tag: Opti
     }
 }
 
-/// Paths whose upscale with repairs is being made: their keys depend on the repairs, so the path is kept.
+/// Paths whose upscale with content steps is being made: their keys depend on those steps, so the path
+/// is kept.
 static CONTENT_PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 const REFRESH_BLOCK: u32 = 128;
@@ -295,7 +296,7 @@ fn refresh_changed(
     Ok(out)
 }
 
-/// The upscale of the picture with its content steps (negative, renewal, repairs) done first. The plain
+/// The upscale of the picture with its content steps (negative, skin renewal) done first. The plain
 /// upscale is kept as well, so that the next repair only redoes its own area.
 #[allow(clippy::too_many_arguments)]
 fn run_with_content(
@@ -316,11 +317,9 @@ fn run_with_content(
     let result = (|| {
         let content_input = crate::decode::image_loader::apply_content_steps(
             Cow::Owned(DynamicImage::ImageRgb32F(plain_input.clone())),
-            base.dimensions(),
             path,
             adjustments,
         )
-        .map_err(|e| e.to_string())?
         .into_owned()
         .into_rgb32f();
         let source = source_string(path);
@@ -632,8 +631,8 @@ fn inputs(adjustments: &serde_json::Value) -> Vec<Option<DenoiseMethod>> {
 }
 
 /// The picture through the upscaler (enlarged, or Superfocus), and whether the steps that belong before
-/// it (negative conversion, skin renewal, brushed repairs) are already in it. While the result with this
-/// set of repairs is being made, the one without them is given and the repairs go on top as before.
+/// it (negative conversion, skin renewal) are already in it. While the result with these steps is being
+/// made, the one without them is given and the steps go on top as before.
 pub fn apply_ai_upscale<'a>(
     base: &DynamicImage,
     image: Cow<'a, DynamicImage>,
@@ -679,13 +678,7 @@ pub fn apply_ai_upscale<'a>(
     };
     // what the result is compared with or blended with is the picture it was made from
     let source_image = if content_done {
-        match crate::decode::image_loader::apply_content_steps(image, (w, h), path, adjustments) {
-            Ok(made) => made,
-            Err(e) => {
-                log::warn!("The repairs could not be laid on the picture: {e}");
-                return (Cow::Owned(DynamicImage::ImageRgb32F(out)), true);
-            }
-        }
+        crate::decode::image_loader::apply_content_steps(image, path, adjustments)
     } else {
         image
     };
@@ -697,6 +690,9 @@ pub fn apply_ai_upscale<'a>(
                 .zip(before.as_raw().par_iter())
                 .for_each(|(v, &b)| *v = b + (*v - b) * amount);
         }
+        if crate::effects::effect_map::shown(adjustments, "superfocus") {
+            paint_change(&mut out, &source_image.to_rgb32f());
+        }
         return (Cow::Owned(DynamicImage::ImageRgb32F(out)), content_done);
     }
     let amount = detail_amount(adjustments);
@@ -707,6 +703,24 @@ pub fn apply_ai_upscale<'a>(
         }
     }
     (Cow::Owned(DynamicImage::ImageRgb32F(out)), content_done)
+}
+
+/// The Superfocus map, asked for while Alt is held on its slider: the picture it was made from in grey,
+/// painted green as far as Superfocus moved each pixel (a move of a twelfth of a stop reads nearly full).
+fn paint_change(out: &mut Rgb32FImage, before: &Rgb32FImage) {
+    let luma = |p: &[f32]| (0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]).max(0.0);
+    out.par_chunks_mut(3)
+        .zip(before.as_raw().par_chunks(3))
+        .for_each(|(after, before)| {
+            let (a, b) = (luma(before), luma(after));
+            let moved = (a.max(1e-5).log2() - b.max(1e-5).log2()).abs();
+            let weight = 1.0 - (-moved * 12.0).exp();
+            let grey = 0.45 * a;
+            let level = a.max(0.18) * 1.4;
+            for (channel, paint) in after.iter_mut().zip([0.2, 1.0, 0.25]) {
+                *channel = grey + (paint * level - grey) * weight;
+            }
+        });
 }
 
 fn input_for(
@@ -788,9 +802,127 @@ fn run_superfocus(
     factor: u32,
     on_progress: &(dyn Fn(f32) + Sync),
 ) -> Result<Rgb32FImage, String> {
-    superfocus_bands(input, on_progress, &|piece, progress| {
+    let mut out = superfocus_bands(input, &|p| on_progress(p * 0.95), &|piece, progress| {
         run_upscaler(piece, session, factor, progress)
-    })
+    })?;
+    deconvolve(&mut out, input);
+    on_progress(1.0);
+    Ok(out)
+}
+
+/// The cleaned picture with the lens blur taken out, held to the source's own local range. The work is
+/// done on the gamma-encoded values the network saw, where its strength reads the same in shadows and
+/// highlights.
+fn deconvolve(cleaned: &mut Rgb32FImage, source: &Rgb32FImage) {
+    let (w, h) = cleaned.dimensions();
+    let (w, h) = (w as usize, h as usize);
+    if w == 0 || h == 0 || source.dimensions() != cleaned.dimensions() {
+        return;
+    }
+    let encode = |v: f32| v.clamp(0.0, 1.0).powf(1.0 / GAMMA);
+    let kernel = gaussian_kernel(DECONV_SIGMA);
+    let row = w * 3;
+    let mut result = vec![0.0f32; row * h];
+    let mut y0 = 0;
+    while y0 < h {
+        let y1 = (y0 + DECONV_BAND).min(h);
+        let (top, bottom) = (
+            y0.saturating_sub(DECONV_MARGIN),
+            (y1 + DECONV_MARGIN).min(h),
+        );
+        let rows = bottom - top;
+        let observed: Vec<f32> = cleaned.as_raw()[top * row..bottom * row]
+            .par_iter()
+            .map(|&v| encode(v))
+            .collect();
+        let reference: Vec<f32> = source.as_raw()[top * row..bottom * row]
+            .par_iter()
+            .map(|&v| encode(v))
+            .collect();
+        let mut estimate = observed.clone();
+        let mut blurred = vec![0.0f32; observed.len()];
+        let mut scratch = vec![0.0f32; observed.len()];
+        for _ in 0..DECONV_STEPS {
+            blur(&estimate, &mut blurred, &mut scratch, w, rows, &kernel);
+            blurred
+                .par_iter_mut()
+                .zip(observed.par_iter())
+                .for_each(|(b, &o)| *b = o / b.max(1e-4));
+            let ratio = std::mem::take(&mut blurred);
+            let mut correction = vec![0.0f32; ratio.len()];
+            blur(&ratio, &mut correction, &mut scratch, w, rows, &kernel);
+            estimate
+                .par_iter_mut()
+                .zip(correction.par_iter())
+                .for_each(|(e, &c)| *e *= c);
+            blurred = ratio;
+        }
+        let keep = &mut result[y0 * row..y1 * row];
+        keep.par_chunks_mut(row)
+            .enumerate()
+            .for_each(|(i, out_row)| {
+                let y = y0 + i - top;
+                for x in 0..w {
+                    for c in 0..3 {
+                        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+                        for ny in y.saturating_sub(1)..=(y + 1).min(rows - 1) {
+                            for nx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                                let v = reference[ny * row + nx * 3 + c];
+                                lo = lo.min(v);
+                                hi = hi.max(v);
+                            }
+                        }
+                        let room = DECONV_OVERSHOOT * (hi - lo);
+                        let v = estimate[y * row + x * 3 + c].clamp(lo - room, hi + room);
+                        out_row[x * 3 + c] = v.clamp(0.0, 1.0).powf(GAMMA);
+                    }
+                }
+            });
+        y0 = y1;
+    }
+    cleaned.copy_from_slice(&result);
+}
+
+fn gaussian_kernel(sigma: f32) -> Vec<f32> {
+    let radius = (sigma * 3.0).ceil() as i32;
+    let weights: Vec<f32> = (-radius..=radius)
+        .map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp())
+        .collect();
+    let sum: f32 = weights.iter().sum();
+    weights.into_iter().map(|v| v / sum).collect()
+}
+
+/// A separable gaussian blur of an interleaved RGB buffer, the edges repeated outward.
+fn blur(src: &[f32], dst: &mut [f32], scratch: &mut [f32], w: usize, h: usize, kernel: &[f32]) {
+    let radius = (kernel.len() / 2) as isize;
+    let row = w * 3;
+    scratch
+        .par_chunks_mut(row)
+        .enumerate()
+        .for_each(|(y, out)| {
+            let line = &src[y * row..(y + 1) * row];
+            for x in 0..w {
+                for c in 0..3 {
+                    let mut acc = 0.0;
+                    for (k, weight) in kernel.iter().enumerate() {
+                        let nx =
+                            (x as isize + k as isize - radius).clamp(0, w as isize - 1) as usize;
+                        acc += weight * line[nx * 3 + c];
+                    }
+                    out[x * 3 + c] = acc;
+                }
+            }
+        });
+    dst.par_chunks_mut(row).enumerate().for_each(|(y, out)| {
+        for (i, v) in out.iter_mut().enumerate() {
+            let mut acc = 0.0;
+            for (k, weight) in kernel.iter().enumerate() {
+                let ny = (y as isize + k as isize - radius).clamp(0, h as isize - 1) as usize;
+                acc += weight * scratch[ny * row + i];
+            }
+            *v = acc;
+        }
+    });
 }
 
 type Upscale<'a> = dyn Fn(&Rgb32FImage, &(dyn Fn(f32) + Sync)) -> Result<Rgb32FImage, String> + 'a;
@@ -1119,5 +1251,37 @@ mod tests {
             steady: false,
         };
         assert_ne!(key("a.nef", None, p), key("a.nef", None, enlarged));
+    }
+
+    // a soft edge comes out steeper, and never further past the source's local range than allowed
+    #[test]
+    fn superfocus_deconvolution_steepens_edges_without_outlines() {
+        let (w, h) = (64u32, 16u32);
+        let soft = |x: u32| {
+            let t = (x as f32 - 32.0) / 0.8;
+            0.05 + 0.6 / (1.0 + (-t).exp())
+        };
+        let source = Rgb32FImage::from_fn(w, h, |x, _| image::Rgb([soft(x); 3]));
+        let mut out = source.clone();
+        deconvolve(&mut out, &source);
+        let step = |img: &Rgb32FImage| {
+            img.get_pixel(33, 8)[0].powf(1.0 / GAMMA) - img.get_pixel(31, 8)[0].powf(1.0 / GAMMA)
+        };
+        assert!(
+            step(&out) > step(&source) * 1.1,
+            "{} vs {}",
+            step(&out),
+            step(&source)
+        );
+        for x in 1..w - 1 {
+            let encode = |v: f32| v.powf(1.0 / GAMMA);
+            let (a, b) = (encode(soft(x - 1)), encode(soft(x + 1)));
+            let (lo, hi) = (a.min(b).min(encode(soft(x))), a.max(b).max(encode(soft(x))));
+            let v = encode(out.get_pixel(x, 8)[0]);
+            assert!(
+                v >= lo - DECONV_OVERSHOOT * (hi - lo) - 1e-4
+                    && v <= hi + DECONV_OVERSHOOT * (hi - lo) + 1e-4
+            );
+        }
     }
 }

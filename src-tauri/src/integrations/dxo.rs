@@ -91,7 +91,9 @@ pub fn find_photolab() -> Option<PathBuf> {
 /// Whether PhotoLab is open already.
 #[cfg(target_os = "windows")]
 fn photolab_running() -> bool {
-    let mut sys = sysinfo::System::new();
+    let Ok(mut sys) = sysinfo::System::new() else {
+        return false;
+    };
     sys.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::All,
         true,
