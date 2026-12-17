@@ -18,8 +18,8 @@ interface DxoStatus {
 }
 
 /**
- * Denoises the open photo with DxO PhotoLab's most advanced denoiser and develops it from the result from
- * then on. Only shown when PhotoLab is installed. PhotoLab's window is used while it works, which takes a
+ * Denoises the open photo with DxO PhotoLab's most advanced denoiser and opens the DNG it makes. The original
+ * is developed from that DNG too from then on. Only shown when PhotoLab is installed. PhotoLab's window is used while it works, which takes a
  * minute or more.
  */
 export default function DxoDenoise() {
@@ -52,7 +52,7 @@ export default function DxoDenoise() {
     setIsRunning(true);
     const toastId = toast.loading(t('adjustments.details.dxoRunning'));
     try {
-      await invoke(Invokes.RunDxoDenoise, { path });
+      const denoised = await invoke<string>(Invokes.RunDxoDenoise, { path });
       toast.update(toastId, {
         render: t('adjustments.details.dxoDone'),
         type: 'success',
@@ -60,7 +60,10 @@ export default function DxoDenoise() {
         autoClose: 4000,
       });
       await refresh();
-      reopen();
+      // it takes minutes: if another photo was opened meanwhile, that one stays open
+      if (useEditorStore.getState().selectedImage?.path === path) {
+        useUIStore.getState().imageSelectHandler?.(denoised, true, true);
+      }
     } catch (error) {
       toast.update(toastId, {
         render: t('adjustments.details.dxoFailed', { error: String(error) }),

@@ -203,7 +203,7 @@ export function useAppNavigation({ refs }: AppNavigationProps) {
       selectedImagePathRef.current = path;
 
       // another photo opens fitted and centered, not at the zoom and position of the one before
-      if (!force) {
+      if (selectedImage?.path !== path) {
         transformWrapperRef.current?.resetTransform(0);
         setEditor({ zoom: 1 });
       }

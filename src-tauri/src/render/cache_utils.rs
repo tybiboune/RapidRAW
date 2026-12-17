@@ -888,7 +888,7 @@ mod dxo_fingerprint_tests {
             DecodeFingerprint::for_file(&photo, &settings).unwrap()
         );
 
-        std::fs::write(crate::integrations::dxo::denoised_path(&photo), b"dng").unwrap();
+        std::fs::write(crate::integrations::dxo::denoised_path(&photo), b"II*\0").unwrap();
         let denoised = DecodeFingerprint::for_file(&photo, &settings).unwrap();
         assert_ne!(plain, denoised, "a new denoised DNG must miss the cache");
 

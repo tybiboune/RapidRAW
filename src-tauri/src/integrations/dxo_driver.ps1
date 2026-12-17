@@ -1,14 +1,18 @@
 # Drives an installed DxO PhotoLab (8.x) to denoise one photo with its most advanced denoiser and export the
 # result as a DNG next to the photo.
 #
-# DxO offers no command line, so this uses Windows UI Automation to read PhotoLab's window and a real mouse
-# click for the one control that ignores automation (the denoiser choice). Run by RapiderRaw; prints one
+# DxO offers no command line, so this uses Windows UI Automation to apply RapiderRaw's preset and export the
+# photo. Where that preset cannot be used, the denoiser is picked in the Detail palette, which takes a real mouse
+# click, as that control ignores automation. Run by RapiderRaw; prints one
 # line, "ok <path>" or "error <reason>".
 param(
     [Parameter(Mandatory = $true)][string]$Photo,
     [Parameter(Mandatory = $true)][string]$Method,
     [Parameter(Mandatory = $true)][string]$Output,
     [int]$TimeoutSec = 900,
+    # a PhotoLab preset that only turns this denoiser on, added by RapiderRaw; without it, the denoiser is
+    # picked by hand in the Detail palette
+    [string]$Preset = '',
     # PhotoLab was started for this run (it was not open before): it may show its "DxO Hub" window on startup
     [switch]$FreshStart
 )
@@ -66,6 +70,18 @@ $invoke = [System.Windows.Automation.InvokePattern]::Pattern
 $expand = [System.Windows.Automation.ExpandCollapsePattern]::Pattern
 $toggle = [System.Windows.Automation.TogglePattern]::Pattern
 function Prop($prop, $value) { [System.Windows.Automation.PropertyCondition]::new($prop, $value) }
+# PhotoLab's history panel lists the corrections by name too ("DeepPRIME XD/XD2s", ...): a name is looked up
+# among the palettes, never in the history
+function InHistory($el) {
+    for ($p = $walker.GetParent($el); $p; $p = $walker.GetParent($p)) {
+        if ($p.Current.AutomationId -eq 'HistoryListBox') { return $true }
+    }
+    $false
+}
+function InPalettes($root, $name) {
+    $root.FindAll($Scope::Descendants, (Prop $ae::NameProperty $name)) |
+        Where-Object { -not (InHistory $_) } | Select-Object -First 1
+}
 
 # A freshly started PhotoLab can show its "DxO Hub" window (news and offers) over the main window. It blocks
 # the main window, so it is closed as soon as it shows. Only looked for when PhotoLab was started for this run.
@@ -136,53 +152,106 @@ if (-not $top) {
 $hwnd = [IntPtr]$top.Current.NativeWindowHandle
 [DxoWin]::BringToFront($hwnd)
 
-# Customize tab, Detail palette
+# Nothing but a preset and the DNG export, from the menus of the Customize view.
 $customize = $top.FindFirst($Scope::Descendants, (Prop $ae::AutomationIdProperty 'CustomizeButton'))
-$customize.GetCurrentPattern($selItem).Select()
-Start-Sleep 2
+$customizeView = $customize.GetCurrentPattern($selItem)
+if (-not $customizeView.Current.IsSelected) { $customizeView.Select(); Start-Sleep 2 }
 CloseHub $top
-# the palette tabs (Light, Color, Detail, ...) are the list that holds the Light tab; other lists in the
-# window, like the history and the film strip, hold list items too
-$lightTab = $top.FindFirst($Scope::Descendants, (Prop $ae::AutomationIdProperty 'LightCorrectionsFilterListViewItem'))
-if (-not $lightTab) { Fail 'the palette tabs were not found' }
-$tabs = $walker.GetParent($lightTab).FindAll($Scope::Children, (Prop $ae::ControlTypeProperty $Types::ListItem))
-if ($tabs.Count -lt 3) { Fail 'the Detail palette tab was not found' }
-$tabs[2].GetCurrentPattern($selItem).Select()
+
+# 1. The preset: RapiderRaw's own one, which turns on the denoiser and nothing else. A PhotoLab that does not
+# have it gets "No correction", which switches everything off, and the denoiser is turned on after it.
+$imageMenu = $top.FindAll($Scope::Descendants, (Prop $ae::NameProperty 'Image')) |
+    Where-Object { $_.Current.ControlType -eq $Types::MenuItem } | Select-Object -First 1
+if (-not $imageMenu) { Fail 'the Image menu was not found' }
+$imageMenu.GetCurrentPattern($expand).Expand()
+Start-Sleep 1
+$applyPreset = $imageMenu.FindAll($Scope::Descendants, (Prop $ae::NameProperty 'Apply a preset')) |
+    Where-Object { $_.Current.ControlType -eq $Types::MenuItem } | Select-Object -First 1
+if ($applyPreset) {
+    $applyPreset.GetCurrentPattern($expand).Expand()
+    Start-Sleep 1
+}
+# the preset entries carry their name in a text inside the menu item
+function FindPreset($name) {
+    if (-not $applyPreset -or -not $name) { return $null }
+    $applyPreset.FindAll($Scope::Children, (Prop $ae::ControlTypeProperty $Types::MenuItem)) |
+        Where-Object { $_.FindFirst($Scope::Descendants, (Prop $ae::NameProperty $name)) } |
+        Select-Object -First 1
+}
+$entry = FindPreset $Preset
+$denoiserIsSet = [bool]$entry
+if (-not $entry) { $entry = FindPreset '6 - No correction' }
+if (-not $entry) {
+    try { if ($applyPreset) { $applyPreset.GetCurrentPattern($expand).Collapse() } } catch { }
+    try { $imageMenu.GetCurrentPattern($expand).Collapse() } catch { }
+    Fail "PhotoLab's 'No correction' preset was not found"
+}
+$entry.GetCurrentPattern($invoke).Invoke()
 Start-Sleep 3
 
-# the denoiser: a real click, as automation alone does not make PhotoLab apply it
-$label = $top.FindFirst($Scope::Descendants, (Prop $ae::NameProperty $Method))
-if (-not $label) { Fail "denoiser '$Method' is not offered by this PhotoLab" }
-$radio = $walker.GetParent($label)
-if (-not $radio.Current.IsEnabled) { Fail "denoiser '$Method' is not available in this PhotoLab edition" }
+# 2. Only without RapiderRaw's preset: the denoiser, in the Detail palette, the only one that is opened.
+# "No correction" switched it off too.
+if (-not $denoiserIsSet) {
+    # the palette tabs (Light, Color, Detail, ...) are the list that holds the Light tab; other lists in the
+    # window, like the history and the film strip, hold list items too
+    $lightTab = $top.FindFirst($Scope::Descendants, (Prop $ae::AutomationIdProperty 'LightCorrectionsFilterListViewItem'))
+    if (-not $lightTab) { Fail 'the palette tabs were not found' }
+    $tabs = $walker.GetParent($lightTab).FindAll($Scope::Children, (Prop $ae::ControlTypeProperty $Types::ListItem))
+    if ($tabs.Count -lt 3) { Fail 'the Detail palette tab was not found' }
+    $tabs[2].GetCurrentPattern($selItem).Select()
+    Start-Sleep 3
+    $denoiseTitle = InPalettes $top 'Denoising & Demosaicing'
+    if (-not $denoiseTitle) { Fail 'the denoising palette was not found' }
+    $denoiseSwitch = $walker.GetParent($denoiseTitle).FindFirst($Scope::Children, (Prop $ae::AutomationIdProperty 'Activate'))
+    if (-not $denoiseSwitch) { Fail 'the denoising palette switch was not found' }
+    $switch = $denoiseSwitch.GetCurrentPattern($toggle)
+    if ($switch.Current.ToggleState -ne 'On') { $switch.Toggle(); Start-Sleep 2 }
+    if ($switch.Current.ToggleState -ne 'On') { Fail 'the denoising palette could not be switched on' }
 
-# The click only counts if PhotoLab's window is what is under the pointer, so it is brought forward and
-# checked first; a click that did not take is repeated.
-function ClickRadio {
-    $rect = $radio.Current.BoundingRectangle
-    $x = [int]($rect.X + 20)
-    $y = [int]($rect.Y + $rect.Height / 2)
-    for ($try = 0; $try -lt 4; $try++) {
-        [DxoWin]::BringToFront($hwnd)
-        Start-Sleep 1
-        $under = $ae::FromPoint([System.Windows.Point]::new($x, $y))
-        if ($under -and $under.Current.ProcessId -eq $proc.Id) {
-            [DxoWin]::Click($x, $y)
-            return $true
+    # the denoiser: a real click, as automation alone does not make PhotoLab apply it
+    $label = InPalettes $top $Method
+    if (-not $label) { Fail "denoiser '$Method' is not offered by this PhotoLab" }
+    $radio = $walker.GetParent($label)
+    if (-not $radio.Current.IsEnabled) { Fail "denoiser '$Method' is not available in this PhotoLab edition" }
+
+    # The click only counts if PhotoLab's window is what is under the pointer, so it is brought forward and
+    # checked first; a click that did not take is repeated.
+    function ClickRadio {
+        $rect = $radio.Current.BoundingRectangle
+        $x = [int]($rect.X + 20)
+        $y = [int]($rect.Y + $rect.Height / 2)
+        for ($try = 0; $try -lt 4; $try++) {
+            [DxoWin]::BringToFront($hwnd)
+            Start-Sleep 1
+            $under = $ae::FromPoint([System.Windows.Point]::new($x, $y))
+            if ($under -and $under.Current.ProcessId -eq $proc.Id) {
+                [DxoWin]::Click($x, $y)
+                return $true
+            }
         }
+        return $false
     }
-    return $false
-}
-$selected = $radio.GetCurrentPattern($selItem).Current.IsSelected
-for ($attempt = 0; $attempt -lt 3 -and -not $selected; $attempt++) {
-    CloseHub $top
-    if (-not (ClickRadio)) { Fail 'PhotoLab is covered by another window that could not be moved aside' }
-    Start-Sleep 4
     $selected = $radio.GetCurrentPattern($selItem).Current.IsSelected
-}
-if (-not $selected) { Fail 'the denoiser could not be selected' }
+    for ($attempt = 0; $attempt -lt 3 -and -not $selected; $attempt++) {
+        CloseHub $top
+        if (-not (ClickRadio)) { Fail 'PhotoLab is covered by another window that could not be moved aside' }
+        Start-Sleep 4
+        $selected = $radio.GetCurrentPattern($selItem).Current.IsSelected
+    }
+    if (-not $selected) { Fail 'the denoiser could not be selected' }
 
-# File > Export to disk
+    # Picking a DeepPRIME denoiser switches Chromatic Aberration and Unsharp Mask back on. Both are in the palette
+    # that is open already, so they are switched off here, without going through the other ones.
+    foreach ($switchEl in $top.FindAll($Scope::Descendants, (Prop $ae::AutomationIdProperty 'Activate'))) {
+        $names = ($walker.GetParent($switchEl).FindAll($Scope::Children, [System.Windows.Automation.Condition]::TrueCondition) |
+            ForEach-Object { $_.Current.Name } | Where-Object { $_ -and $_ -ne '?' }) -join ' / '
+        if ($names -match 'Denoising') { continue }
+        $state = $switchEl.GetCurrentPattern($toggle)
+        if ($state.Current.ToggleState -eq 'On') { $state.Toggle(); Start-Sleep 1 }
+    }
+}
+
+# 3. File > Export to disk
 CloseHub $top
 $file =$top.FindFirst($Scope::Descendants, (Prop $ae::AutomationIdProperty 'MenuFile'))
 $file.GetCurrentPattern($expand).Expand()
@@ -256,8 +325,28 @@ while ((Get-Date) -lt $deadline) {
     }
 }
 if (-not (Test-Path -LiteralPath $Output) -or $stable -lt 3) { Fail 'PhotoLab did not finish the export in time' }
+# an export PhotoLab could not finish leaves the pixels without the DNG header
+$head = New-Object byte[] 4
+$fs = [System.IO.File]::Open($Output, 'Open', 'Read', 'ReadWrite')
+try { [void]$fs.Read($head, 0, 4) } finally { $fs.Close() }
+$magic = [System.Text.Encoding]::ASCII.GetString($head)
+if ($magic -ne "II*`0" -and $magic -ne "MM`0*") {
+    Remove-Item -LiteralPath $Output -Force -ErrorAction SilentlyContinue
+    Fail 'PhotoLab could not finish writing the DNG (its export failed)'
+}
 
-# put the window back the way it was found
-if ($shownBrowser) { [void](ToggleImageBrowser $top) }
-if ($wasMinimized) { [void][DxoWin]::ShowWindow($proc.MainWindowHandle, 6) }
+# The DNG is ready: RapiderRaw opens it on this line, without waiting for PhotoLab to close
 Write-Output "ok $Output"
+
+# put the window back the way it was found; nothing that goes wrong from here on matters to the result
+try { if ($shownBrowser) { [void](ToggleImageBrowser $top) } } catch { }
+if ($wasMinimized) { [void][DxoWin]::ShowWindow($proc.MainWindowHandle, 6) }
+# PhotoLab was only needed for the denoising: it is closed once the DNG is there
+try {
+    $proc.Refresh()
+    if (-not $proc.HasExited) {
+        [void]$proc.CloseMainWindow()
+        # RapiderRaw starts no other run before this ends: a PhotoLab that is closing does not open a photo
+        [void]$proc.WaitForExit(90000)
+    }
+} catch { }

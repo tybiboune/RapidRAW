@@ -90,6 +90,10 @@ pub fn read_file_mapped(path: &Path) -> Result<Mmap, ReadFileError> {
     if path.metadata().map_err(ReadFileError::Io)?.len() == 0 {
         return Err(ReadFileError::Empty);
     }
+    // the shared lock below would stop PhotoLab from finishing a DNG it is still writing
+    if crate::integrations::dxo::is_exporting(path) {
+        return Err(ReadFileError::Locked);
+    }
     let file = fs::File::open(path).map_err(ReadFileError::Io)?;
     // Filesystems that cannot lock, such as the Flatpak document portal, are mapped unlocked.
     if let Err(fs::TryLockError::WouldBlock) = file.try_lock_shared() {
