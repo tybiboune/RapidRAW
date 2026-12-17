@@ -20,6 +20,7 @@ import {
 } from '../../utils/adjustments';
 import { AppSettings } from '../../types/settings';
 import Text from '../ui/Text';
+import SegmentedControl from '../ui/SegmentedControl';
 import AdjustmentSubSection from './AdjustmentSubSection';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { canvasToolState, useEditorStore } from '../../store/useEditorStore';
@@ -45,6 +46,7 @@ import {
   HSL_INFLUENCE_PROPERTIES,
   InfluenceTarget,
   influenceAttributes,
+  effectInfluence,
 } from '../../utils/influencePreview';
 
 interface ColorProps {
@@ -283,6 +285,7 @@ const ColorGradingPanel = ({ adjustments, setAdjustments, onDragStateChange, isF
                   <ColorWheel
                     defaultValue={INITIAL_ADJUSTMENTS.colorGrading.midtones}
                     label={t('adjustments.color.grading.midtones')}
+                    liveKey="colorGrading.midtones"
                     onChange={(val: HueSatLum) => handleChange(ColorGrading.Midtones, val)}
                     value={colorGrading.midtones}
                     onDragStateChange={onDragStateChange}
@@ -295,6 +298,7 @@ const ColorGradingPanel = ({ adjustments, setAdjustments, onDragStateChange, isF
                   <ColorWheel
                     defaultValue={INITIAL_ADJUSTMENTS.colorGrading.shadows}
                     label={t('adjustments.color.grading.shadows')}
+                    liveKey="colorGrading.shadows"
                     onChange={(val: HueSatLum) => handleChange(ColorGrading.Shadows, val)}
                     value={colorGrading.shadows}
                     onDragStateChange={onDragStateChange}
@@ -305,6 +309,7 @@ const ColorGradingPanel = ({ adjustments, setAdjustments, onDragStateChange, isF
                   <ColorWheel
                     defaultValue={INITIAL_ADJUSTMENTS.colorGrading.highlights}
                     label={t('adjustments.color.grading.highlights')}
+                    liveKey="colorGrading.highlights"
                     onChange={(val: HueSatLum) => handleChange(ColorGrading.Highlights, val)}
                     value={colorGrading.highlights}
                     onDragStateChange={onDragStateChange}
@@ -326,6 +331,7 @@ const ColorGradingPanel = ({ adjustments, setAdjustments, onDragStateChange, isF
                 <ColorWheel
                   defaultValue={INITIAL_ADJUSTMENTS.colorGrading.global}
                   label={t('adjustments.color.grading.global')}
+                  liveKey="colorGrading.global"
                   onChange={(val: HueSatLum) => handleChange(ColorGrading.Global, val)}
                   value={colorGrading.global || INITIAL_ADJUSTMENTS.colorGrading.global}
                   onDragStateChange={onDragStateChange}
@@ -339,6 +345,7 @@ const ColorGradingPanel = ({ adjustments, setAdjustments, onDragStateChange, isF
 
       <div>
         <Slider
+          fillOrigin="min"
           defaultValue={50}
           label={t('adjustments.color.grading.blending')}
           max={100}
@@ -545,22 +552,15 @@ const MonochromePanel = ({ adjustments, setAdjustments, onDragStateChange }: Col
       <Text color={TextColors.primary} weight={TextWeights.medium} className="mb-2">
         {t('adjustments.color.monochrome.film')}
       </Text>
-      <div className="grid grid-cols-2 gap-1.5">
-        {Object.values(MonochromeFilm).map((film) => (
-          <button
-            key={film}
-            onClick={() => handleChange('monochromeFilm', film)}
-            className={`px-2 py-1.5 rounded-md text-xs text-left truncate transition-colors ${
-              activeFilm === film
-                ? 'bg-accent text-button-text font-semibold'
-                : 'bg-bg-secondary text-text-secondary hover:text-text-primary hover:bg-bg-secondary/80'
-            }`}
-            data-tooltip={t(`adjustments.color.monochrome.filmDescriptions.${film}`)}
-          >
-            {t(`adjustments.color.monochrome.films.${film}`)}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        options={Object.values(MonochromeFilm).map((film) => ({
+          id: film,
+          label: t(`adjustments.color.monochrome.films.${film}`),
+          tooltip: t(`adjustments.color.monochrome.filmDescriptions.${film}`),
+        }))}
+        value={activeFilm}
+        onChange={(film) => handleChange('monochromeFilm', film)}
+      />
       <div className="mt-4">
         <Text color={TextColors.primary} weight={TextWeights.medium} className="mb-3">
           {t('adjustments.color.monochrome.filter')}
@@ -613,6 +613,8 @@ interface MonochromeMixPanelProps {
   onChange(name: string, value: number | string): void;
   onDragStateChange?: (isDragging: boolean) => void;
   animateValueChanges?: boolean;
+  // Alt held on a slider shows the colours its band acts on
+  influenceLabel?: string;
 }
 
 const MonochromeMixPanel = ({
@@ -621,14 +623,20 @@ const MonochromeMixPanel = ({
   onChange,
   onDragStateChange,
   animateValueChanges,
+  influenceLabel,
 }: MonochromeMixPanelProps) => {
   const trackStyle = Object.fromEntries(colors.map(({ name }) => [`--hsl-mixer-sat-${name}`, '60%'])) as CSSProperties;
 
   return (
     <div style={trackStyle}>
-      {colors.map(({ name, label }) => (
+      {colors.map(({ name, label }, band) => (
         <Slider
           animateValueChanges={animateValueChanges}
+          influence={
+            influenceLabel === undefined
+              ? undefined
+              : { kind: 'hsl', index: band * 3 + 1, label: `${influenceLabel} · ${label}` }
+          }
           key={name}
           label={label}
           max={100}
@@ -1025,6 +1033,7 @@ function ColorPanel({
             <>
               <Slider
                 resetKey="vibrance"
+                influence={effectInfluence('vibrance', t('adjustments.color.vibrance'), isForMask)}
                 label={t('adjustments.color.vibrance')}
                 max={100}
                 min={-100}
@@ -1036,6 +1045,7 @@ function ColorPanel({
               />
               <Slider
                 resetKey="saturation"
+                influence={effectInfluence('saturation', t('adjustments.color.saturation'), isForMask)}
                 label={t('adjustments.color.saturation')}
                 max={100}
                 min={-100}
@@ -1135,6 +1145,7 @@ function ColorPanel({
               onChange={handleMonochromeMixChange}
               onDragStateChange={onDragStateChange}
               animateValueChanges={!isMixerPickerDragging}
+              influenceLabel={isForMask ? undefined : t('adjustments.color.monochrome.mix')}
             />
           ) : (
             <div style={mixerTrackStyle}>

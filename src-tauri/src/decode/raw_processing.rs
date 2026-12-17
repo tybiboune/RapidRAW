@@ -1,17 +1,18 @@
 use crate::adjustments::capture_sharpening::Capture;
 use crate::decode::as_shot::AsShot;
-use crate::decode::demosaic::{Mosaic, black_levels};
+use crate::decode::demosaic::{Mosaic, black_levels, mosaic_domain};
 use crate::decode::develop::{self, Camera, Finish};
 use crate::decode::hot_pixels::repair_hot_pixels;
 use crate::decode::white_balance::WhiteBalance;
 use crate::render::color_space::{GamutCompression, fit_gamut, gamut_limits, srgb_to_working};
 use crate::render::geometry::apply_orientation;
+use crate::render::image_processing::smoothstep;
 use anyhow::{Result, anyhow};
 use glam::Vec3;
 use image::{DynamicImage, ImageBuffer, Rgb};
 use rawler::{
     decoders::{Decoder, Orientation, RawDecodeParams},
-    dng::opcodes::OpcodeStage,
+    dng::opcodes::{Opcode, OpcodeStage},
     imgop::{
         Dim2, Point, Rect, matrix::FlatMatrix, raw::apply_linearization_table, xyz::Illuminant,
     },
@@ -98,12 +99,6 @@ pub fn extract_embedded_preview(file_bytes: &[u8]) -> Option<DynamicImage> {
 fn smootherstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
-}
-
-#[inline]
-fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 #[inline]
@@ -280,18 +275,15 @@ pub fn develop_raw_image(
         check_cancel()?;
         let camera = camera_to_working.camera(wb, clamp_limit);
         let finish = finish(Some(camera), mosaic.floor());
-        let crop = |dim| {
-            default_crop(
+        let (radius, image) = if fast_demosaic {
+            let (data, dim) = mosaic.bin();
+            check_cancel()?;
+            let crop = default_crop(
                 raw_image.crop_area,
                 raw_image.active_area,
                 raw_image.dim(),
                 dim,
-            )
-        };
-        let (radius, image) = if fast_demosaic {
-            let (data, dim) = mosaic.bin();
-            check_cancel()?;
-            let crop = crop(dim);
+            );
             let image = develop::finish_rgb(
                 &crop_rows(&data, dim.w, crop),
                 crop.d.w as u32,
@@ -300,17 +292,15 @@ pub fn develop_raw_image(
             );
             (None, image)
         } else {
-            let domain = mosaic.domain();
-            let crop = crop(domain.d);
-            let crop = Rect::new(
-                Point::new(domain.p.x + crop.p.x, domain.p.y + crop.p.y),
-                crop.d,
-            );
-            // the capture radius is measured while the mosaic is developed
-            let (radius, image) = rayon::join(
-                || mosaic.blur_radius(),
-                || mosaic.develop(crop, &finish, check_cancel),
-            );
+            let mut radius = None;
+            let image = rayon::in_place_scope(|scope| {
+                scope.spawn(|_| radius = mosaic.blur_radius());
+                mosaic.develop(
+                    mosaic_crop(&raw_image, mosaic.domain()),
+                    &finish,
+                    check_cancel,
+                )
+            });
             (radius, image?)
         };
         let capture = Capture {
@@ -461,6 +451,84 @@ fn crop_rows(data: &[[f32; 3]], stride: usize, crop: Rect) -> Cow<'_, [[f32; 3]]
             .flat_map_iter(|row| row[crop.p.x..crop.p.x + crop.d.w].iter().copied())
             .collect(),
     )
+}
+
+fn mosaic_crop(raw_image: &RawImage, domain: Rect) -> Rect {
+    let crop = default_crop(
+        raw_image.crop_area,
+        raw_image.active_area,
+        raw_image.dim(),
+        domain.d,
+    );
+    Rect::new(
+        Point::new(domain.p.x + crop.p.x, domain.p.y + crop.p.y),
+        crop.d,
+    )
+}
+
+fn developed_crop(raw_image: &RawImage) -> Option<Rect> {
+    Some(match raw_image.photometric {
+        RawPhotometricInterpretation::Cfa(_) => mosaic_crop(raw_image, mosaic_domain(raw_image)?),
+        _ => linear_crop(raw_image),
+    })
+}
+
+pub struct EmbeddedLens {
+    pub opcodes: Vec<Opcode>,
+    pub stage: Dim2,
+    pub crop: Rect,
+    pub orientation: Orientation,
+    pub camera: [[f32; 3]; 3],
+}
+
+pub fn embedded_lens(file_bytes: &[u8]) -> Option<EmbeddedLens> {
+    let source = RawSource::new_from_slice(file_bytes);
+    let decoder = rawler::get_decoder(&source).ok()?;
+    let mut raw_image = decoder
+        .raw_image(&source, &RawDecodeParams::default(), true)
+        .ok()?;
+    let opcodes = raw_image
+        .take_opcode_list(OpcodeStage::List3)?
+        .opcodes()
+        .to_vec();
+    let stage = raw_image
+        .active_area
+        .unwrap_or(Rect::new(Point::zero(), raw_image.dim()));
+    let crop = developed_crop(&raw_image)?;
+    Some(EmbeddedLens {
+        opcodes,
+        stage: stage.d,
+        crop: Rect::new(
+            Point::new(
+                crop.p.x.saturating_sub(stage.p.x),
+                crop.p.y.saturating_sub(stage.p.y),
+            ),
+            crop.d,
+        ),
+        orientation: metadata_orientation(decoder.as_ref(), &source).ok()?,
+        camera: CameraToWorking::new(&raw_image)?
+            .matrix
+            .map(|row| [row[0], row[1], row[2]]),
+    })
+}
+
+pub fn developed_frame(file_bytes: &[u8]) -> Option<((u32, u32), Orientation)> {
+    let source = RawSource::new_from_slice(file_bytes);
+    let decoder = rawler::get_decoder(&source).ok()?;
+    let raw_image = decoder
+        .raw_image(&source, &RawDecodeParams::default(), true)
+        .ok()?;
+    let crop = developed_crop(&raw_image)?;
+    let (width, height) = (crop.d.w as u32, crop.d.h as u32);
+    let orientation = metadata_orientation(decoder.as_ref(), &source).ok()?;
+    Some((
+        if develop::swaps_axes(orientation) {
+            (height, width)
+        } else {
+            (width, height)
+        },
+        orientation,
+    ))
 }
 
 fn default_crop(

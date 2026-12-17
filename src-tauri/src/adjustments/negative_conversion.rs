@@ -51,6 +51,25 @@ pub fn is_enabled(adjustments: &Value) -> bool {
     )
 }
 
+/// What the negative conversion makes of the picture, as a key. A repair kept as pixels (retouch::inpainting)
+/// carries the key of the picture it was made on, and is not drawn on a picture with another one: a face
+/// restored on the photo before it was turned positive would be pasted, unconverted, into the positive.
+/// The editor works the same key out (negativeContentKey in hooks/useAiMasking.ts) to make such repairs again.
+pub fn content_key(adjustments: &Value) -> String {
+    if !is_enabled(adjustments) {
+        return "off".to_string();
+    }
+    PARAM_KEYS
+        .iter()
+        .map(|key| {
+            adjustments[*key]
+                .as_f64()
+                .map_or_else(|| "-".to_string(), |v| format!("{:.4}", v + 0.0))
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 pub fn effective_is_raw(is_raw: bool, adjustments: &Value) -> bool {
     is_raw && !is_enabled(adjustments)
 }

@@ -11,6 +11,7 @@ use crate::render::display_color::{
 use crate::render::gpu::context::{GpuContext, current_gpu_context};
 use crate::render::gpu::processor::RenderOutputPrecision;
 use crate::render::hdr::Headroom;
+use crate::video::engine::look::Cutout;
 use std::num::NonZero;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -40,7 +41,8 @@ pub struct DisplayTransform {
     pub frame_curve: [f32; 4],
     pub frame_to_srgb: [[f32; 4]; 3],
     pub linear_max: f32,
-    pub _padding: [f32; 3],
+    pub checker: f32,
+    pub _padding: [f32; 2],
     // focus peaking: how strongly it is drawn, how little detail it takes to count, and in what colour.
     // All vec4, after the padding above, where the sixteen-byte alignment is met.
     pub peak: [f32; 4],
@@ -97,7 +99,8 @@ impl Default for DisplayTransform {
             frame_curve: OutputColorSpace::Srgb.curve().uniform(),
             frame_to_srgb: frame_matrix(OutputColorSpace::Srgb),
             linear_max: f32::MAX,
-            _padding: [0.0; 3],
+            checker: 0.0,
+            _padding: [0.0; 2],
             peak: [0.0, 0.5, 0.0, 0.0],
             peak_color: [1.0, 0.16, 0.36, 1.0],
             peak_map: [0.0; 4],
@@ -129,12 +132,13 @@ pub struct DisplayFrame {
 }
 
 #[derive(Clone, Copy)]
-pub struct DisplayOutput {
+pub struct DisplayOutput<'a> {
     pub target: PreviewTarget,
     pub layer: DisplayLayer,
     pub to_viewer: bool,
     pub content: u64,
     pub precision: RenderOutputPrecision,
+    pub cutout: Option<&'a Cutout>,
 }
 
 pub fn display_content_key(path: &str) -> u64 {
@@ -177,11 +181,20 @@ pub struct WgpuDisplay {
     pub standalone: bool,
     pub view: DisplayView,
     pub frame: Option<DisplayFrame>,
+    video: bool,
     pub content_key: Option<u64>,
     pub rect_key: Option<u64>,
     pub pending_rect: Option<(u64, [f32; 4])>,
+    pending_frame: Option<PendingFrame>,
     #[cfg(target_os = "linux")]
     pub wayland: Option<crate::platform::wayland_subsurface::WaylandSubsurface>,
+}
+
+struct PendingFrame {
+    key: u64,
+    view: wgpu::TextureView,
+    image_size: [f32; 2],
+    texture_size: [f32; 2],
 }
 
 impl WgpuDisplay {
@@ -210,6 +223,7 @@ impl WgpuDisplay {
                 format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let view = texture.create_view(&Default::default());
             self.original_texture = Some((texture, view));
@@ -272,6 +286,7 @@ impl WgpuDisplay {
             format: wgpu::TextureFormat::R8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         for (mip, level) in levels.iter().enumerate() {
             queue.write_texture(
@@ -314,6 +329,30 @@ impl WgpuDisplay {
         });
     }
 
+    pub fn show_owned_texture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view: &wgpu::TextureView,
+        size: [f32; 2],
+        content: u64,
+    ) {
+        if !self.standalone
+            && self
+                .placed_content()
+                .is_some_and(|placed| placed != content)
+        {
+            self.pending_frame = Some(PendingFrame {
+                key: content,
+                view: view.clone(),
+                image_size: size,
+                texture_size: size,
+            });
+            return;
+        }
+        self.show_texture(device, queue, view, size, size, Some(content));
+    }
+
     pub fn show_texture(
         &mut self,
         device: &wgpu::Device,
@@ -323,6 +362,7 @@ impl WgpuDisplay {
         texture_size: [f32; 2],
         content: Option<u64>,
     ) {
+        self.pending_frame = None;
         self.latest_transform.image_size = image_size;
         self.latest_transform.texture_size = texture_size;
         self.edited_view = Some(view.clone());
@@ -372,6 +412,7 @@ impl WgpuDisplay {
                 format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let view = texture.create_view(&Default::default());
             self.frame = Some(DisplayFrame {
@@ -398,6 +439,7 @@ impl WgpuDisplay {
         queue.submit(Some(encoder.finish()));
         let view = frame.view.clone();
         let capacity = frame.capacity;
+        self.video = false;
         self.show_texture(
             device,
             queue,
@@ -406,6 +448,34 @@ impl WgpuDisplay {
             capacity.map(|dim| dim as f32),
             None,
         );
+    }
+
+    pub fn show_video(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view: &wgpu::TextureView,
+        size: [f32; 2],
+    ) -> bool {
+        let takeover = !std::mem::replace(&mut self.video, true);
+        if takeover {
+            self.view = DisplayView::default();
+        }
+        self.show_texture(device, queue, view, size, size, None);
+        takeover
+    }
+
+    pub fn drop_pending_frame(&mut self) {
+        self.pending_frame = None;
+    }
+
+    pub fn clear_video(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        self.pending_frame = None;
+        if std::mem::take(&mut self.video) {
+            self.edited_view = None;
+            self.current_bind_group = None;
+            self.flush(device, queue);
+        }
     }
 
     pub fn set_view(&mut self, view: DisplayView) {
@@ -569,7 +639,31 @@ impl WgpuDisplay {
         monitor::tag_surface(&self.surface, self.tag);
     }
 
-    pub fn place_editor_rect(&mut self, content: Option<u64>, rect: [f32; 4]) -> bool {
+    fn placed_content(&self) -> Option<u64> {
+        self.pending_rect.map(|(key, _)| key).or(self.rect_key)
+    }
+
+    pub fn place_editor_rect(
+        &mut self,
+        device: &wgpu::Device,
+        content: Option<u64>,
+        rect: [f32; 4],
+    ) -> bool {
+        if let Some(frame) = self
+            .pending_frame
+            .take_if(|frame| content == Some(frame.key))
+        {
+            self.latest_transform.image_size = frame.image_size;
+            self.latest_transform.texture_size = frame.texture_size;
+            self.latest_transform.rect = rect;
+            self.edited_view = Some(frame.view);
+            self.content_key = Some(frame.key);
+            self.rect_key = Some(frame.key);
+            self.pending_rect = None;
+            self.place_image();
+            self.rebind(device);
+            return true;
+        }
         match content {
             Some(key) if self.content_key != Some(key) => {
                 self.pending_rect = Some((key, rect));
@@ -714,7 +808,7 @@ impl WgpuDisplay {
             }
         }
         queue.submit(Some(encoder.finish()));
-        output.present();
+        queue.present(output);
         true
     }
 }
@@ -747,7 +841,7 @@ pub fn build_wgpu_display(
                 .formats
                 .iter()
                 .copied()
-                .find(|f| !f.is_srgb() && usable(f))
+                .find(|f| !f.has_srgb_suffix() && usable(f))
         })
         .or_else(|| swapchain_caps.formats.iter().copied().find(usable))
         .ok_or("Surface is not supported by the GPU adapter")?;
@@ -791,8 +885,8 @@ pub fn build_wgpu_display(
         alpha_mode,
         view_formats: vec![],
         desired_maximum_frame_latency: 2,
+        color_space: wgpu::SurfaceColorSpace::Auto,
     };
-    surface.configure(device, &config);
     log::info!(
         "WGPU display surface: {:?}, {:?}",
         swapchain_format,
@@ -836,6 +930,7 @@ pub fn build_wgpu_display(
         format: wgpu::TextureFormat::R8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let blank_map_view = blank_map.create_view(&Default::default());
 
@@ -870,12 +965,15 @@ pub fn build_wgpu_display(
         standalone,
         view: DisplayView::default(),
         frame: None,
+        video: false,
         content_key: None,
         rect_key: None,
         pending_rect: None,
+        pending_frame: None,
         #[cfg(target_os = "linux")]
         wayland: platform,
     };
+    display.configure_surface(device);
     display.apply_backgrounds();
     Ok(display)
 }
@@ -1075,6 +1173,7 @@ fn lut_texture_view(
         format: wgpu::TextureFormat::Rgba16Float,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     if let Some(lut) = lut {
         queue.write_texture(
@@ -1179,6 +1278,15 @@ static DISPLAYS_TRACKED: AtomicBool = AtomicBool::new(false);
 static HDR_AVAILABLE: AtomicBool = AtomicBool::new(false);
 static DISPLAY_REFRESH_PENDING: AtomicBool = AtomicBool::new(false);
 static DISPLAY_REFRESH_REQUESTED_AT: AtomicU64 = AtomicU64::new(0);
+static FRAME_OUTPUT_REVISION: AtomicU64 = AtomicU64::new(0);
+
+pub fn frame_output_revision() -> u64 {
+    FRAME_OUTPUT_REVISION.load(Ordering::Acquire)
+}
+
+pub fn frame_output_changed() {
+    FRAME_OUTPUT_REVISION.fetch_add(1, Ordering::AcqRel);
+}
 
 fn uptime_ms() -> u64 {
     static STARTED: OnceLock<Instant> = OnceLock::new();
@@ -1332,6 +1440,7 @@ pub fn refresh_displays(
         }
     }
     if changed {
+        frame_output_changed();
         let (space, headroom) = frame_output(context);
         crate::platform::viewer_window::handle_display_changed(app_handle, space, headroom);
         let _ = app_handle.emit(DISPLAY_CHANGED_EVENT, ());
@@ -1432,9 +1541,36 @@ mod tests {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let _module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("display"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/display.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                crate::render::color_space::with_shader_prelude(include_str!(
+                    "../../shaders/display.wgsl"
+                ))
+                .into(),
+            ),
         });
         let error = pollster::block_on(scope.pop());
         assert!(error.is_none(), "display.wgsl failed to compile: {error:?}");
+    }
+
+    #[test]
+    fn main_shader_compiles() {
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
+            .expect("no wgpu adapter (install a Vulkan driver, e.g. mesa lavapipe)");
+        let (device, _queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let _module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("main"),
+            source: wgpu::ShaderSource::Wgsl(
+                crate::render::gpu::pipelines::output_shader_source(
+                    crate::render::gpu::processor::RenderOutputPrecision::EightBit,
+                )
+                .into(),
+            ),
+        });
+        let error = pollster::block_on(scope.pop());
+        assert!(error.is_none(), "shader.wgsl failed to compile: {error:?}");
     }
 }

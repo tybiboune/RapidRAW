@@ -578,8 +578,6 @@ fn refine(
     Some(correction)
 }
 
-// upstream uses it for video footage whose noise cannot be measured; this fork has no video
-#[allow(dead_code)]
 pub fn opaque(enc: &mut ComputeEncoder, source: &wgpu::TextureView, size: (u32, u32)) -> Slot {
     let output = enc.texture("Denoised", size, IMAGE_FORMAT);
     enc.run(

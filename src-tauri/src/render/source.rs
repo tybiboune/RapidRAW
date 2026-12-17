@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use image::{DynamicImage, GenericImageView};
 use serde_json::Value;
@@ -13,12 +14,14 @@ use crate::render::gpu::compute::{
 };
 use crate::render::gpu::context::GpuContext;
 use crate::render::image_processing::{downscale_f32_image, fitted_size};
+use crate::retouch::live::{LiveRetouch, LiveSpace, live_retouch, patches_of};
 
 const FRAME_ROTATE: u32 = 1;
 const WARP_LENS: u32 = 1;
 const WARP_TCA: u32 = 2;
 const WARP_VIGNETTE: u32 = 4;
 const WARP_DISTORTION: u32 = 8;
+const WARP_GAIN_MAP: u32 = 16;
 const IDENTITY_SAMPLES: usize = 4096;
 static NO_ADJUSTMENTS: Value = Value::Null;
 
@@ -49,6 +52,10 @@ pub(crate) struct TransformParams {
     oriented_size: [u32; 2],
     flip: [u32; 2],
     grain: [u32; 4],
+    lens_k_high: [f32; 2],
+    gain_size: [u32; 2],
+    gain_camera: [[f32; 4]; 3],
+    gain_inverse: [[f32; 4]; 3],
 }
 
 impl TransformParams {
@@ -58,6 +65,41 @@ impl TransformParams {
             ..Default::default()
         }
     }
+}
+
+pub(crate) type Affine = [[f64; 3]; 2];
+
+pub(crate) const IDENTITY: Affine = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+
+pub(crate) fn apply(map: &Affine, (x, y): (f64, f64)) -> (f64, f64) {
+    (
+        map[0][0] * x + map[0][1] * y + map[0][2],
+        map[1][0] * x + map[1][1] * y + map[1][2],
+    )
+}
+
+pub(crate) fn then(first: &Affine, second: &Affine) -> Affine {
+    std::array::from_fn(|row| {
+        [
+            second[row][0] * first[0][0] + second[row][1] * first[1][0],
+            second[row][0] * first[0][1] + second[row][1] * first[1][1],
+            second[row][0] * first[0][2] + second[row][1] * first[1][2] + second[row][2],
+        ]
+    })
+}
+
+pub(crate) fn inverse(map: &Affine) -> Affine {
+    let det = map[0][0] * map[1][1] - map[0][1] * map[1][0];
+    let (a, b, c, d) = (
+        map[1][1] / det,
+        -map[0][1] / det,
+        -map[1][0] / det,
+        map[0][0] / det,
+    );
+    [
+        [a, b, -(a * map[0][2] + b * map[1][2])],
+        [c, d, -(c * map[0][2] + d * map[1][2])],
+    ]
 }
 
 #[derive(Clone, Debug, Default)]
@@ -92,7 +134,7 @@ impl Frame {
         }
     }
 
-    fn oriented_size(&self, (w, h): (u32, u32)) -> (u32, u32) {
+    pub(crate) fn oriented_size(&self, (w, h): (u32, u32)) -> (u32, u32) {
         if self.orientation % 2 == 1 {
             (h, w)
         } else {
@@ -100,18 +142,53 @@ impl Frame {
         }
     }
 
-    fn rotates(&self) -> bool {
+    pub(crate) fn rotates(&self) -> bool {
         self.rotation % 360.0 != 0.0
     }
 
-    fn crop_rect(&self, size: (u32, u32)) -> (u32, u32, u32, u32) {
+    pub(crate) fn to_working(&self, size: (u32, u32)) -> Affine {
+        let extent = self.oriented_size(size);
+        let rotation = if self.rotates() {
+            let (sin, cos) = (self.rotation as f64).to_radians().sin_cos();
+            let center = (extent.0 as f64 / 2.0, extent.1 as f64 / 2.0);
+            [
+                [cos, sin, center.0 - (cos * center.0 + sin * center.1)],
+                [-sin, cos, center.1 - (-sin * center.0 + cos * center.1)],
+            ]
+        } else {
+            IDENTITY
+        };
+        let last = (extent.0 as f64 - 1.0, extent.1 as f64 - 1.0);
+        let flip = [
+            if self.flip_horizontal {
+                [-1.0, 0.0, last.0]
+            } else {
+                [1.0, 0.0, 0.0]
+            },
+            if self.flip_vertical {
+                [0.0, -1.0, last.1]
+            } else {
+                [0.0, 1.0, 0.0]
+            },
+        ];
+        let bottom = (size.0 as f64 - 1.0, size.1 as f64 - 1.0);
+        let orientation = match self.orientation {
+            1 => [[0.0, 1.0, 0.0], [-1.0, 0.0, bottom.1]],
+            2 => [[-1.0, 0.0, bottom.0], [0.0, -1.0, bottom.1]],
+            3 => [[0.0, -1.0, bottom.0], [1.0, 0.0, 0.0]],
+            _ => IDENTITY,
+        };
+        then(&then(&rotation, &flip), &orientation)
+    }
+
+    pub(crate) fn crop_rect(&self, size: (u32, u32)) -> (u32, u32, u32, u32) {
         self.crop
             .as_ref()
             .and_then(|crop| crop_rect(crop, size))
             .unwrap_or((0, 0, size.0, size.1))
     }
 
-    fn size(&self, size: (u32, u32)) -> (u32, u32) {
+    pub(crate) fn size(&self, size: (u32, u32)) -> (u32, u32) {
         let (_, _, w, h) = self.crop_rect(self.oriented_size(size));
         (w, h)
     }
@@ -245,11 +322,30 @@ impl SourceTransform {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum SourcePixels<'a> {
+    Cpu(&'a DynamicImage),
+    Gpu(&'a Slot),
+}
+
+impl SourcePixels<'_> {
+    pub fn dimensions(&self) -> (u32, u32) {
+        match self {
+            Self::Cpu(image) => image.dimensions(),
+            Self::Gpu(slot) => slot.size,
+        }
+    }
+}
+
 pub struct RenderSource<'a> {
-    pub image: &'a DynamicImage,
+    pub pixels: SourcePixels<'a>,
     pub id: u64,
     pub adjustments: &'a Value,
     pub transform: SourceTransform,
+    pub retouch: Option<Arc<LiveRetouch>>,
+    pub patches: &'a [Value],
+    pub footage: bool,
+    pub noise_key: u64,
 }
 
 impl<'a> RenderSource<'a> {
@@ -260,10 +356,39 @@ impl<'a> RenderSource<'a> {
         transform: SourceTransform,
     ) -> Self {
         Self {
-            image,
+            pixels: SourcePixels::Cpu(image),
             id,
             adjustments,
             transform,
+            retouch: None,
+            patches: &[],
+            footage: false,
+            noise_key: 0,
+        }
+    }
+
+    pub fn gpu(
+        slot: &'a Slot,
+        id: u64,
+        adjustments: &'a Value,
+        transform: SourceTransform,
+    ) -> Self {
+        Self {
+            pixels: SourcePixels::Gpu(slot),
+            id,
+            adjustments,
+            transform,
+            retouch: None,
+            patches: &[],
+            footage: false,
+            noise_key: 0,
+        }
+    }
+
+    pub fn image(&self) -> Option<&'a DynamicImage> {
+        match self.pixels {
+            SourcePixels::Cpu(image) => Some(image),
+            SourcePixels::Gpu(_) => None,
         }
     }
 
@@ -287,14 +412,44 @@ impl<'a> RenderSource<'a> {
         )
     }
 
+    pub fn with_retouch(self, patches: &'a [Value], space: &LiveSpace) -> Self {
+        Self {
+            retouch: live_retouch(patches, space),
+            patches,
+            ..self
+        }
+    }
+
+    pub fn retouched(self, scale: f32, crop_offset: (f32, f32), is_raw: bool) -> Self {
+        let space = LiveSpace::new(
+            &self.transform,
+            self.pixels.dimensions(),
+            scale,
+            crop_offset,
+            crate::adjustments::negative_conversion::effective_is_raw(is_raw, self.adjustments),
+        )
+        .with_content(crate::adjustments::negative_conversion::content_key(
+            self.adjustments,
+        ));
+        let patches = patches_of(self.adjustments);
+        self.with_retouch(patches, &space)
+    }
+
+    pub fn follow(&self) -> Option<Arc<LiveRetouch>> {
+        self.retouch.as_ref()?.following(self.patches)
+    }
+
+    pub fn with_footage(self, footage: bool) -> Self {
+        Self { footage, ..self }
+    }
+
+    pub fn with_noise_key(self, noise_key: u64) -> Self {
+        Self { noise_key, ..self }
+    }
+
     pub fn scaled(mut self, scale: f32) -> Self {
         self.transform.frame = std::mem::take(&mut self.transform.frame).scale_crop(scale as f64);
         self
-    }
-
-    /// How many pixels of the source one texel of the rendered picture covers.
-    pub fn texel_scale(&self) -> f32 {
-        self.transform.texel_scale(self.image.dimensions())
     }
 
     pub fn crop_offset(&self) -> (f32, f32) {
@@ -305,13 +460,20 @@ impl<'a> RenderSource<'a> {
     }
 
     pub fn size(&self) -> (u32, u32) {
-        self.transform.output_size(self.image.dimensions())
+        self.transform.output_size(self.pixels.dimensions())
+    }
+
+    pub fn texel_scale(&self) -> f32 {
+        self.transform.texel_scale(self.pixels.dimensions())
     }
 
     pub fn identity(&self) -> u64 {
-        let bytes = self.image.as_bytes();
         let mut hasher = DefaultHasher::new();
-        (self.id, self.image.dimensions()).hash(&mut hasher);
+        (self.id, self.pixels.dimensions()).hash(&mut hasher);
+        let SourcePixels::Cpu(image) = self.pixels else {
+            return hasher.finish();
+        };
+        let bytes = image.as_bytes();
         let words = bytes.len() / 8;
         for index in (0..words).step_by((words / IDENTITY_SAMPLES).max(1)) {
             bytes[index * 8..index * 8 + 8].hash(&mut hasher);
@@ -324,6 +486,9 @@ impl<'a> RenderSource<'a> {
         format!("{:?}", self.transform).hash(&mut hasher);
         if self.transform.effects {
             crate::render::cache_utils::calculate_effects_hash(self.adjustments).hash(&mut hasher);
+        }
+        if let Some(retouch) = &self.retouch {
+            retouch.key().hash(&mut hasher);
         }
         hasher.finish()
     }
@@ -355,29 +520,52 @@ impl<'a> RenderSource<'a> {
         if working_size != source.size {
             stage(enc, &mut current, working_size, &downscale);
         }
+        if let Some(retouch) = &self.retouch {
+            stage(enc, &mut current, working_size, &|enc, src, dst| {
+                retouch.encode(enc, src, dst)
+            });
+        }
         if transform.effects {
             let adjustments = self.adjustments;
-            if let Some(job) =
-                crate::effects::relight::prepare(adjustments, transform.warp.as_ref(), working_size)
-            {
+            let follow = crate::effects::maps::uses_maps(adjustments)
+                .then(|| self.follow())
+                .flatten();
+            let follow = follow.as_deref();
+            if let Some(job) = crate::effects::relight::prepare(
+                adjustments,
+                transform.warp.as_ref(),
+                working_size,
+                follow,
+            ) {
+                let show = crate::effects::effect_map::shown(adjustments, "relight");
                 stage(enc, &mut current, working_size, &|enc, src, dst| {
-                    crate::effects::relight::encode(enc, &job, src, dst)
+                    crate::effects::effect_map::diff_or_run(enc, show, 3.0, src, dst, |enc, out| {
+                        crate::effects::relight::encode(enc, &job, src, out)
+                    })
                 });
             }
-            if let Some(job) =
-                crate::effects::fog::prepare(adjustments, transform.warp.as_ref(), working_size)
-            {
+            if let Some(job) = crate::effects::fog::prepare(
+                adjustments,
+                transform.warp.as_ref(),
+                working_size,
+                follow,
+            ) {
+                let show = crate::effects::effect_map::shown(adjustments, "fog");
                 stage(enc, &mut current, working_size, &|enc, src, dst| {
-                    crate::effects::fog::encode(enc, &job, src, dst)
+                    crate::effects::effect_map::diff_or_run(enc, show, 3.0, src, dst, |enc, out| {
+                        crate::effects::fog::encode(enc, &job, src, out)
+                    })
                 });
             }
             if let Some(job) = crate::effects::lens_blur::prepare(
                 adjustments,
                 transform.warp.as_ref(),
                 working_size,
+                follow,
             ) {
+                let show = crate::effects::effect_map::shown(adjustments, "lensBlur");
                 stage(enc, &mut current, working_size, &|enc, src, dst| {
-                    crate::effects::lens_blur::encode(enc, &job, src, dst)
+                    crate::effects::lens_blur::encode(enc, &job, src, dst, show)
                 });
             }
             if let Some(job) =
@@ -410,7 +598,7 @@ pub fn source_id(tag: &str, path: &str, adjustments: &Value) -> u64 {
     (
         tag,
         path,
-        crate::render::cache_utils::calculate_patch_hash(adjustments),
+        crate::render::cache_utils::calculate_base_hash(adjustments),
     )
         .hash(&mut hasher);
     hasher.finish()
@@ -453,10 +641,25 @@ fn warp(enc: &mut ComputeEncoder, geometry: &GeometryParams, src: &Slot, dst: &S
         (model.has_tca, WARP_TCA),
         (model.has_vignetting, WARP_VIGNETTE),
         (model.k_distortion.abs() > 1e-5, WARP_DISTORTION),
+        (model.gain_map.is_some(), WARP_GAIN_MAP),
     ]
     .iter()
     .filter(|(on, _)| *on)
     .fold(0, |acc, (_, flag)| acc | flag);
+    let k = model.lens_k.map(|k| k as f32);
+    let gains = model.gain_map.as_ref().map(|map| {
+        let texels: Vec<[f32; 4]> = map.gains.iter().map(|&[r, g, b]| [r, g, b, 0.0]).collect();
+        enc.buffer("Lens Gain Map", bytemuck::cast_slice(&texels))
+    });
+    let (gain_size, gain_camera, gain_inverse) =
+        model.gain_map.as_ref().map_or(Default::default(), |map| {
+            let columns = |m: [[f32; 3]; 3]| m.map(|[x, y, z]| [x, y, z, 0.0]);
+            (
+                map.size.map(|n| n as u32),
+                columns(map.camera),
+                columns(map.camera_inverse),
+            )
+        });
     let params = TransformParams {
         grid: Grid::new(dst.size),
         inverse_x: column(0),
@@ -468,13 +671,17 @@ fn warp(enc: &mut ComputeEncoder, geometry: &GeometryParams, src: &Slot, dst: &S
         distortion: model.k_distortion as f32,
         auto_crop_scale: model.auto_crop_scale,
         warp_flags: flags,
-        lens_k: model.lens_k.map(|k| k as f32),
+        lens_k: [k[0], k[1], k[2], k[3]],
         vignette_k: model.vignette_k.map(|k| k as f32),
         vignette_amount: model.vignette_amount as f32,
         tca_red: model.tca_red.map(|k| k as f32),
         tca_scale: model.tca_scale as f32,
         tca_blue: model.tca_blue.map(|k| k as f32),
         vignette_scale: model.vignette_scale as f32,
+        lens_k_high: [k[4], k[5]],
+        gain_size,
+        gain_camera,
+        gain_inverse,
         ..Default::default()
     };
     enc.run(
@@ -484,7 +691,10 @@ fn warp(enc: &mut ComputeEncoder, geometry: &GeometryParams, src: &Slot, dst: &S
         dst.size,
         &[&src.view],
         Out::F16(&dst.view),
-        Bind::default(),
+        Bind {
+            data: gains.as_ref(),
+            ..Default::default()
+        },
     );
 }
 
@@ -520,7 +730,7 @@ fn reframe(enc: &mut ComputeEncoder, frame: &Frame, src: &Slot, dst: &Slot) {
     );
 }
 
-fn downscale(enc: &mut ComputeEncoder, src: &Slot, dst: &Slot) {
+pub(crate) fn downscale(enc: &mut ComputeEncoder, src: &Slot, dst: &Slot) {
     let params = TransformParams {
         grid: Grid::new(dst.size).with_src(src.size),
         ..Default::default()

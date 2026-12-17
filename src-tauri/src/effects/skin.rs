@@ -143,7 +143,7 @@ fn region_texels(regions: &Regions, (w, h): (u32, u32)) -> Vec<f32> {
 
 pub struct Skin {
     face_map: Arc<GrayImage>,
-    map_key: u64,
+    map_key: crate::render::gpu::compute::MapKey,
     regions: Option<Regions>,
     // how wide the face is, as a fraction of the picture, which is what the widths of lines go by
     face_fraction: f32,
@@ -276,7 +276,7 @@ pub fn prepare(
     let map_of = |key: &str| {
         let data = adjustments[key].as_str().filter(|map| !map.is_empty())?;
         let map = crate::effects::maps::resolve_luma_map(data, adjustments, geometry)?;
-        let key = crate::effects::maps::effect_map_key(data, adjustments);
+        let key = crate::effects::maps::effect_map_key(data, adjustments).version;
         Some((map, key))
     };
     // the wrinkle model's map, only when it is asked for and the lines are
@@ -371,16 +371,24 @@ pub fn encode(enc: &mut ComputeEncoder, job: &Skin, src: &Slot, dst: &Slot) {
     let (region_size, regions) = match &job.regions {
         Some(regions) => {
             let size = regions.size();
-            let texture = enc.cached_map("Skin Regions", regions.key, size, f32x4, || {
-                region_texels(regions, size)
-            });
+            let texture = enc.cached_map(
+                "Skin Regions",
+                crate::render::gpu::compute::MapKey::fixed(regions.key),
+                size,
+                f32x4,
+                || region_texels(regions, size),
+            );
             (size, texture)
         }
         None => (
             (1, 1),
-            enc.cached_map("Skin Regions", 0, (1, 1), f32x4, || {
-                vec![0.45, 0.0, 0.0, 0.0]
-            }),
+            enc.cached_map(
+                "Skin Regions",
+                crate::render::gpu::compute::MapKey::fixed(0),
+                (1, 1),
+                f32x4,
+                || vec![0.45, 0.0, 0.0, 0.0],
+            ),
         ),
     };
     let lines_ai = job
@@ -662,6 +670,7 @@ mod tests {
             viewer_display: Arc::new(Mutex::new(None)),
             pipelines: Arc::new(OnceLock::new()),
             compute: Arc::new(OnceLock::new()),
+            motion_blur: Arc::new(OnceLock::new()),
         }
     }
 
@@ -738,7 +747,7 @@ mod tests {
             .device
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
-        let data = slice.get_mapped_range();
+        let data = slice.get_mapped_range().expect("mapped");
         let mut out = Vec::with_capacity((w * h) as usize);
         for y in 0..h {
             let line = &data[(y * row) as usize..(y * row + w * 8) as usize];
@@ -1188,7 +1197,7 @@ mod tests {
         let (width, height) = (converted.width(), converted.height());
         eprintln!("photo {width}x{height}");
 
-        let _ = ort::init().with_name("preview").commit();
+        let _ = crate::ai::models::environment();
         let models = AiModels::new(app_data.join("models"), false);
         let transform = MaskTransform {
             rotation: 0.0,

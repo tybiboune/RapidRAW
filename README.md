@@ -27,7 +27,7 @@ working; a change that would undo or break one of them is left out.
 | DxO denoising | an installed **DxO PhotoLab** (commercial) | the app drives PhotoLab itself |
 | Skin > Lines (wrinkle detection) | `ffhq_wrinkle_unet.onnx` | not hosted anywhere (CC BY-NC-SA weights): put in the models folder by hand |
 | Skin spots detection, AI skin retouch | `abpn_blemish_detection.onnx`, `abpn_retouch_blend.onnx`, `abpn_retouch_inpaint.onnx` | exported from Alibaba's ABPN weights with `scripts/export_blemish_onnx.py` and `scripts/export_abpn_retouch_onnx.py`, put in the models folder by hand |
-| Deblur | `deblur_motion_nafnet.onnx`, `deblur_defocus_restormer.onnx` | exported with `scripts/export_deblur_onnx.py`, put in the models folder by hand |
+| Deblur, *Out of focus* mode | `deblur_defocus_restormer.onnx` | exported with `scripts/export_deblur_onnx.py`, put in the models folder by hand |
 
 The models folder is `%APPDATA%\io.github.CyberTimon.RapidRAW\models`. The other new models (face parser,
 CodeFormer, RealPLKSR ×4, RawForge) download by themselves on first use, like RapidRAW's own. Several face models
@@ -40,6 +40,7 @@ contributors.
 
 **Portrait retouching**
 
+- **Where each tool is and the order to use them in**: [docs/PORTRAIT-WORKFLOW.md](docs/PORTRAIT-WORKFLOW.md).
 - **A Skin tool that works by kind of fault**, over the face the masking already finds: *Spots*, *Redness*,
   *Pigment*, *Tone*, *Shine*, *Lines* and *Under eyes*, each with its own slider. Blemishes and
   lines are healed from the clean skin around them; the nose, the lips and the eyes are kept out.
@@ -57,15 +58,16 @@ contributors.
 **Repairing photos**
 
 - **Brushed repairs**: *Deblur* (camera shake or missed focus), *Dust Spots* and *Power Lines*.
-- **Upscale ×4** with darktable's RealPLKSR model, and **Superfocus**: finer detail by upscaling and coming back to
-  the photo's own size.
+- **Upscale ×4** with darktable's RealPLKSR model, and **Superfocus**: a sharper photo at its own size. The upscaler
+  cleans it, it comes back down, and the lens blur is taken out by deconvolution, held to each pixel's neighbours so
+  that strong edges get no outlines.
 - **More denoisers**: DxO PhotoLab's DeepPRIME XD driven from the app, and RawForge's three AI models, which are
   given the photo's ISO.
 - Repairs run before the upscaler, and the AI tools make room on the GPU and retry smaller instead of failing.
 
 **Workflow**
 
-- **Focus peaking** (shortcut `Z`), from a focus map of the full photo, through crops and rotations, with a
+- **Focus peaking** (shortcut `G`), from a focus map of the full photo, through crops and rotations, with a
   sensitivity setting.
 - **The areas an adjustment affects**, shown while `Alt` is held on its slider.
 - **Nikon HE / HE\* NEFs** developed from the real raw data (through Adobe DNG Converter), with their as-shot white
@@ -135,7 +137,20 @@ RapidRAW is for photographers who love to edit their photos in a <strong>clean, 
 <details>
 <summary><strong>Recent Changes</strong></summary>
 
-- **2026-11-22:** Made AgX reach pure white at the sensor's clipping point, made the crop panel show the whole image when opened and restore the zoom when closed, and kept the arrow keys for switching photos in the crop panel
+- **2026-12-06:** Added AI Shake Reduction to sharpen photos blurred by handheld camera shake and a {sequence:N} file name token for fixed-width numbers, moved hot pixel removal to the GPU, made demosaicing and capture sharpening faster, and made Speed Edit use the physical key positions with keycap labels for your keyboard layout
+- **2026-12-05:** Rewrote noise reduction to keep detail and clean bokeh without halos, fixed a magenta tint in noisy shadows, and fixed opening Immich originals from external libraries
+- **2026-12-01:** Added Vietnamese translation, applied chromatic aberration correction at subpixel precision, and fixed cancelling a shortcut while recording it, with clear and reset buttons on every shortcut
+- **2026-11-30:** Rebuilt Auto Cull with sensitivity levels and closed eyes detection, added curated transitions, speed curve editing, color key cutouts, video export presets and opening several files at once, made stabilization steadier on smooth footage, let tracked surfaces leave the frame smoothly, made capture sharpening much faster, and let Import Images bring in videos
+- **2026-11-29:** Added word-by-word caption highlighting with filler word removal and new caption styles, motion-compensated temporal noise reduction for video, a portrait project layout, graded video hover previews and videos in the culling view, switched to upstream dnglab with DNG opcodes and linearization tables applied, and improved the theme contrast and menu highlights
+- **2026-11-28:** Added RawTherapee-style Capture Sharpening that replaces Base Pre-Sharpening, redesigned the settings as rows with descriptions, added 120 fps video export with frame interpolation, keyframe copy and paste, Pixelate in masks, audio effect keyframes and toolbar overflow menus, and fixed saving merges on exFAT and network drives
+- **2026-11-27:** Added object and surface tracking for masks and layers, tracked clone and heal on video, faster speed ramps and stabilizer aware motion blur, moved Linux to ONNX Runtime 1.25.1 for WebGPU, and fixed video decoding on macOS
+- **2026-11-26:** Added video editing with projects, a multi-track timeline, transitions, titles, keyframes, speed ramps, stabilization, audio mixing, automatic captions and video export, grading every clip with the photo adjustments, plus Burst Denoise and Long Exposure merges, Rectangle and Pen masks, a Pixelate effect, text watermarks and AI on the GPU on Linux through WebGPU, and named import date folders by the local capture time
+- **2026-11-24:** Added Sony HIF files on Windows and macOS
+- **2026-11-22:** Made AgX reach pure white at the sensor's clipping point, made the crop panel show the whole image when opened and restore the zoom when closed, and kept the arrow keys for switching photos in the crop panel, and fixed the preview turning black on graphics cards with little video memory after a failed GPU decode
+
+<details>
+<summary><strong>Expand further</strong></summary>
+
 - **2026-11-21:** Added HEIC support on Windows and macOS, export conflict handling that can skip unchanged photos, automatic hot and dead pixel removal and live preset previews on hover, kept full precision in 16-bit TIFF exports, removed the grid patterns AI denoise left in shadows, and moved Frame Editor and Collage into the Merge menu
 - **2026-11-20:** Rewrote HDR merge and focus stacking on the new merge engine, with RAW merges saved as float DNGs and automatic deghosting, added AVIF decoding, opened gain map, PQ and HLG photos as HDR, added the HDR preview on Linux Wayland, retried the GPU backend after a crash instead of switching to OpenGL for good, and fixed blank windows with NVIDIA on X11
 - **2026-11-19:** Fixed RCD estimating green too dark near black, as found by Hanno Schwalm for darktable
@@ -145,10 +160,6 @@ RapidRAW is for photographers who love to edit their photos in a <strong>clean, 
 - **2026-11-15:** Made sharpening halo-free and independent of exposure, and fixed stepped soft edges under highlights and the other tone sliders
 - **2026-11-14:** Docked the filmstrip into the side panels as a vertical grid, added six library thumbnail sizes, added crop rotation by dragging around the frame, rebuilt contrast around each photo's own midtone, kept RAW metadata in JPEG XL exports, added camera make and model to the metadata panel, and made the AI denoise and RapidRes cache about three times smaller
 - **2026-11-13:** Added default adjustments with per-camera presets and automatic lens correction, and kept zooming smooth while a RAW file loads
-
-<details>
-<summary><strong>Expand further</strong></summary>
-
 - **2026-11-12:** Retuned the tone sliders, improved generative fill edges and cloud inpainting, fixed AI masks on Linux systems with a decimal comma locale, and fixed renames that left sidecar files behind
 - **2026-11-11:** Added RapidRes, a 2x AI super resolution fine-tuned on RapidRAW's own RAW pipeline, and removed green checkerboard artifacts in bright flat areas like snow
 - **2026-11-10:** Moved demosaicing to the GPU with RCD for Bayer and Markesteijn for X-Trans, reworked highlights, shadows, whites, blacks, clarity and structure with stronger highlight recovery, and rebuilt the color grading wheels in OKLab
@@ -661,6 +672,7 @@ Explore example edits processed entirely within RapidRAW. You can download the `
       <ul>
         <li><strong>Furka Engine:</strong> GPU demosaicing (RCD for Bayer, Markesteijn for X-Trans), strong highlight recovery, and halo-free, edge-aware tone sliders in a floating-point WGSL pipeline for instant feedback.</li>
         <li><strong>Wide Gamut & HDR:</strong> Edits in a linear Rec. 2020 working space, with color management for your monitor, an HDR preview on HDR screens, and HDR export.</li>
+        <li><strong>Video Editing:</strong> Cut clips and photos on a timeline and grade them with the same adjustments, masks and presets, with tracking, stabilization, captions and export up to 120 fps.</li>
         <li><strong>Layered Masking:</strong> AI subject, sky, foreground, depth, text prompt, and face part masks, a Match Brush that follows similar colors and textures, and parametric color and luminance masks.</li>
         <li><strong>Retouching Tools:</strong> Clone, Heal, Retouch, and Liquify tools for dust removal, skin smoothing, and reshaping.</li>
         <li><strong>Noise Reduction:</strong> Non-destructive AI Denoise, classic BM3D denoise, and manual luma and color noise reduction.</li>
@@ -668,14 +680,13 @@ Explore example edits processed entirely within RapidRAW. You can download the `
         <li><strong>Shake Reduction:</strong> AI deblurring that sharpens photos blurred by handheld camera shake.</li>
         <li><strong>Generative Edits:</strong> Remove or add elements using text prompts, powered by an optional AI backend.</li>
         <li><strong>Full RAW Support:</strong> Supports a wide range of RAW camera formats through rawler, plus JPEG, TIFF, AVIF, JPEG XL and more (HEIC on Windows and macOS).</li>
-        <li><strong>Non-Destructive Workflow:</strong> All edits are stored in a <code>.rrdata</code> sidecar file, leaving your original images untouched.</li>
-        <li><strong>Lens Correction:</strong> Automatic distortion, TCA, and vignette correction powered by Lensfun.</li><br><br>
       </ul>
     </td>
     <td valign="top" width="50%">
       <h4>Library & Workflow</h4>
       <ul>
         <li><strong>Image Library:</strong> Effortlessly manage your photo collection for a streamlined workflow.</li>
+        <li><strong>Non-Destructive Workflow:</strong> All edits are stored in a <code>.rrdata</code> sidecar file, leaving your original images untouched.</li>
         <li><strong>Immich Integration:</strong> Browse, edit, and export photos on your Immich server, with edits synced across all your computers.</li>
         <li><strong>Culling View:</strong> Compare images side-by-side with star ratings, pick/reject flags, color labels, and metadata.</li>
         <li><strong>Organization:</strong> Recursive folder view, virtual copies, color labels, star ratings, and custom tags.</li>
@@ -700,6 +711,7 @@ Explore example edits processed entirely within RapidRAW. You can download the `
         <li><strong>Creative Effects:</strong> Film emulations, LUTs, Vignette, Glow, Halation, Flares, and Film Grain.</li>
         <li><strong>Spatial Effects:</strong> Depth-based Lens Blur, Relight with point, spot, and directional lights, Fog, and Motion Blur.</li>
         <li><strong>Transform Tools:</strong> Perspective correction, auto straighten, rotation, crop, and warping tools.</li>
+        <li><strong>Lens Correction:</strong> Automatic distortion, TCA, and vignette correction powered by Lensfun.</li>
       </ul>
     </td>
     <td valign="top" width="50%" style="border-top: 1px solid #444; padding-top: 12px;">
@@ -1226,6 +1238,8 @@ A huge thank you to the following projects and tools that were very important in
 - **[nind-denoise](https://github.com/trougnouf/nind-denoise):** For providing AI models that power the AI noise reduction capabilities in RapidRAW.
 - **[2xBHI_small_span_pretrain](https://github.com/Phhofm/models/releases/tag/2xBHI_small_span_pretrain):** For the SPAN upscaling model by Philip Hofmann (CC BY 4.0), which RapidRes is fine-tuned from.
 - **[FFTformer](https://github.com/kkkls/FFTformer):** For the AI deblurring model behind Shake Reduction, trained on the RealBlur dataset (MIT).
+- **[DeepFilterNet](https://github.com/Rikorose/DeepFilterNet):** For the speech enhancement model that separates voices from background noise in video audio (MIT/Apache-2.0).
+- **[Demucs](https://github.com/facebookresearch/demucs):** For the Hybrid Transformer Demucs model that separates music into drums, bass, vocals and other instruments (MIT).
 - **[NegPy](https://github.com/marcinz606/NegPy):** For the inspiration behind the negative conversion logic, particularly the mathematical approach to film inversion using characteristic curves.
 - **[pixls.us](https://discuss.pixls.us/):** For being an incredible community full of knowledgeable people who offered inspiration, advice, and ideas.
 - **[darktable & co.](https://github.com/darktable-org/darktable):** For some reference implementations that guided parts of this work.

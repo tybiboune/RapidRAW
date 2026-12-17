@@ -1,6 +1,6 @@
 // Three repairs for the touch-up tools, each kept to the area the owner brushed:
 //
-// - deblurring, by a network trained on camera shake (NAFNet) or on missed focus (Restormer);
+// - deblurring, by a network trained on camera shake (FFTformer) or on missed focus (Restormer);
 // - sensor dust, the soft grey spots a speck on the sensor casts on every frame at small apertures;
 // - power lines and cables across a sky.
 //
@@ -65,6 +65,38 @@ fn cut_to_bounds(region: &RgbImage, (x0, y0): (usize, usize), bounds: Bounds) ->
     .to_image()
 }
 
+/// A change as a picture around middle grey, and back. The image crate keeps what it resizes to 0..1,
+/// which would lose every darkening.
+fn change_to_grey(change: &Rgb32FImage) -> Rgb32FImage {
+    let mut grey = change.clone();
+    grey.iter_mut().for_each(|v| *v = 0.5 + 0.5 * *v);
+    grey
+}
+
+fn grey_to_change(mut grey: Rgb32FImage) -> Rgb32FImage {
+    grey.iter_mut().for_each(|v| *v = 2.0 * *v - 1.0);
+    grey
+}
+
+/// Takes out of a change whatever is even over a wide area. Deblurring moves light by a few pixels, so it
+/// leaves the brightness and colour of an area as they were; the networks shift them a little, which would
+/// show as a patch.
+fn drop_wide_shift(change: &mut Rgb32FImage) {
+    let (w, h) = change.dimensions();
+    let small = (w.div_ceil(8), h.div_ceil(8));
+    let grey = imageops::resize(
+        &change_to_grey(change),
+        small.0,
+        small.1,
+        FilterType::Triangle,
+    );
+    let wide = imageops::resize(&imageops::blur(&grey, 3.0), w, h, FilterType::Triangle);
+    change
+        .iter_mut()
+        .zip(grey_to_change(wide).as_raw().iter())
+        .for_each(|(c, &s)| *c -= s);
+}
+
 /// The brushed area deblurred by `session`, `strength` of the way. A blur many pixels wide is beyond what
 /// the networks learned on, which was small pictures, so the area is first brought down by `scale` (1 for
 /// a slight blur, less for a wide one), deblurred there, and only what the network changed is brought back
@@ -75,7 +107,6 @@ pub fn deblur(
     session: &Mutex<Session>,
     scale: f32,
     strength: f32,
-    tile: usize,
 ) -> Result<RgbImage> {
     let scale = scale.clamp(0.2, 1.0);
     let pad = (48.0 / scale).round() as usize;
@@ -93,16 +124,22 @@ pub fn deblur(
     } else {
         imageops::resize(&full, sw, sh, FilterType::Triangle)
     };
-    let sharp = crate::ai::tiling::run_ai_deblur(&small, session, tile, &|_: f32| {})?;
+    let sharp = crate::ai::tiling::run_ai_deblur(&small, session, &|_: f32| {})?;
     let mut change = small;
     change
         .par_iter_mut()
         .zip(sharp.as_raw().par_iter())
         .for_each(|(c, &s)| *c = s - *c);
+    drop_wide_shift(&mut change);
     let change = if change.dimensions() == (w as u32, h as u32) {
         change
     } else {
-        imageops::resize(&change, w as u32, h as u32, FilterType::Triangle)
+        grey_to_change(imageops::resize(
+            &change_to_grey(&change),
+            w as u32,
+            h as u32,
+            FilterType::Triangle,
+        ))
     };
     let strength = strength.clamp(0.0, 1.0);
     let out = RgbImage::from_fn(w as u32, h as u32, |x, y| {
@@ -455,6 +492,20 @@ pub fn remove_wires(image: &RgbImage, bounds: Bounds, width: f32, sensitivity: f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deblurring_keeps_the_brightness_of_an_area() {
+        // a fine ripple, which is the sharpening, on an area made brighter or darker as a whole, which is not
+        let ripple = |x: u32| if x.is_multiple_of(2) { 0.1 } else { -0.1 };
+        for shift in [0.06, -0.06] {
+            let mut change = Rgb32FImage::from_fn(200, 160, |x, _| Rgb([shift + ripple(x); 3]));
+            drop_wide_shift(&mut change);
+            for x in 20..180 {
+                let left = change.get_pixel(x, 80).0[0];
+                assert!((left - ripple(x)).abs() < 0.01, "{left} at {x}");
+            }
+        }
+    }
 
     fn sky(w: u32, h: u32) -> RgbImage {
         RgbImage::from_fn(w, h, |_, y| {

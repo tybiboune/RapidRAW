@@ -5,28 +5,72 @@ import { useEditorStore } from '../store/useEditorStore';
 import { useProcessStore } from '../store/useProcessStore';
 import { useEditorActions } from './useEditorActions';
 import { useCloudStore } from '../store/useCloudStore';
-import { Adjustments, AiPatch, MaskContainer, Coord } from '../utils/adjustments';
+import {
+  Adjustments,
+  AiPatch,
+  MaskContainer,
+  Coord,
+  getActiveTools,
+  isStampPatch,
+  isToolActive,
+} from '../utils/adjustments';
 import { SubMask } from '../types/masks';
+import { geometryAnchor } from '../utils/maskUtils';
 import { Invokes } from '../types/invokes';
+import { findStampSource, prepareClipMaps } from '../store/videoIntegration';
 
-const getTransformAdjustments = (adj: Adjustments) => ({
-  transformDistortion: adj.transformDistortion,
-  transformVertical: adj.transformVertical,
-  transformHorizontal: adj.transformHorizontal,
-  transformRotate: adj.transformRotate,
-  transformAspect: adj.transformAspect,
-  transformScale: adj.transformScale,
-  transformXOffset: adj.transformXOffset,
-  transformYOffset: adj.transformYOffset,
-  lensDistortionAmount: adj.lensDistortionAmount,
-  lensVignetteAmount: adj.lensVignetteAmount,
-  lensTcaAmount: adj.lensTcaAmount,
-  lensCorrectionMode: adj.lensCorrectionMode,
-  lensMaker: adj.lensMaker,
-  lensModel: adj.lensModel,
-  lensDistortionEnabled: adj.lensDistortionEnabled,
-  lensTcaEnabled: adj.lensTcaEnabled,
-  lensVignetteEnabled: adj.lensVignetteEnabled,
+// the brushed repairs each have their own command, named by their type
+const REPAIR_COMMANDS: Record<string, string> = {
+  'face-restore': 'generate_face_restore_patch',
+  deblur: 'generate_deblur_patch',
+  'dust-removal': 'generate_dust_patch',
+  'wire-removal': 'generate_wire_patch',
+};
+const NEGATIVE_PARAMS = [
+  'negativeRedWeight',
+  'negativeGreenWeight',
+  'negativeBlueWeight',
+  'negativeExposure',
+  'negativeContrast',
+] as const;
+
+// What the negative conversion makes of the picture, as the backend keys it (negative_conversion::content_key).
+// A repair is made on the picture as converted then, and is not drawn over a picture converted otherwise.
+export const negativeContentKey = (adjustments: Adjustments): string => {
+  if (!adjustments.negativeConversionEnabled || !isToolActive(getActiveTools(adjustments), 'negativeConversion')) {
+    return 'off';
+  }
+  return NEGATIVE_PARAMS.map((key) => {
+    const value = (adjustments as any)[key];
+    return typeof value === 'number' ? (value + 0).toFixed(4) : '-';
+  }).join(',');
+};
+
+// The repairs made on a picture converted otherwise than now, by the sub-mask that makes each again. A repair
+// from before the key was kept says only whether its picture was still in linear light, which is a raw one
+// with no negative conversion; otherwise it is taken as made on the picture as it is.
+export const staleRepairs = (adjustments: Adjustments): string[] => {
+  const key = negativeContentKey(adjustments);
+  return (adjustments.aiPatches ?? []).flatMap((patch: AiPatch) => {
+    const repair = patch.subMasks.find((sm: SubMask) => sm.type in REPAIR_COMMANDS);
+    const data = patch.patchData;
+    if (!repair || !patch.visible || patch.isLoading || !data?.color) return [];
+    const madeOn = data.negative ?? (data.isSrgbEncoded === true ? 'off' : key);
+    return madeOn === key ? [] : [repair.id];
+  });
+};
+
+const repairsInFlight = new Set<string>();
+const repairsPending = new Set<string>();
+
+const unretouched = (adjustments: Adjustments) => ({
+  ...adjustments,
+  aiPatches: [],
+  masks: [],
+  lensBlurDepthMap: null,
+  relightNormalMap: null,
+  fogDepthMap: null,
+  motionBlurDepthMap: null,
 });
 
 export function useAiMasking() {
@@ -72,19 +116,72 @@ export function useAiMasking() {
     [unregisterAiTask, setAdjustments],
   );
 
-  const handleDirectPatch = useCallback(
-    async (subMaskId: string, source: Coord | null = null, sourceVariant: number = 0) => {
+  const handleStampSource = useCallback(
+    async (subMaskId: string, sourceVariant: number = 0) => {
+      const { selectedImage, adjustments } = useEditorStore.getState();
+      if (!selectedImage?.path) return;
+
+      const patch = adjustments.aiPatches?.find((p: AiPatch) => p.subMasks.some((sm: SubMask) => sm.id === subMaskId));
+      if (!patch || !isStampPatch(patch)) return;
+      const previous = patch.subMasks.find((sm: SubMask) => sm.id === subMaskId)?.parameters;
+      if (!sourceVariant && previous?.sourceX !== undefined && previous?.sourceY !== undefined) return;
+
+      const setLoading = (isLoading: boolean) =>
+        setAdjustments((prev: Partial<Adjustments>) => ({
+          ...prev,
+          aiPatches: prev.aiPatches?.map((p: AiPatch) => (p.id === patch.id ? { ...p, isLoading } : p)),
+        }));
+      setLoading(true);
+
+      try {
+        const picked = await findStampSource(patch, sourceVariant);
+        const keepsSource = (sm: SubMask) =>
+          sm.id === subMaskId &&
+          sm.parameters?.sourceX === previous?.sourceX &&
+          sm.parameters?.sourceY === previous?.sourceY;
+        setAdjustments((prev: Partial<Adjustments>) => ({
+          ...prev,
+          aiPatches: prev.aiPatches?.map((p: AiPatch) =>
+            p.id === patch.id
+              ? {
+                  ...p,
+                  isLoading: false,
+                  subMasks: p.subMasks.map((sm: SubMask) =>
+                    keepsSource(sm)
+                      ? { ...sm, parameters: { ...sm.parameters, sourceX: picked.x, sourceY: picked.y, sourceVariant } }
+                      : sm,
+                  ),
+                }
+              : p,
+          ),
+        }));
+      } catch (err: any) {
+        if (!String(err).includes('cancelled')) {
+          toast.error(`Patch Generation Failed: ${err.message || String(err)}`);
+        }
+        setLoading(false);
+      }
+    },
+    [setAdjustments],
+  );
+
+  // The brushed repairs (Restore Face, Deblur, Dust Spots, Power Lines) are made by a network once a
+  // stroke ends, each by its own command, and drawn over the picture as a fill. A stroke that ends while
+  // one is being made is made after it, from the latest strokes.
+  const handleRepair = useCallback(
+    async (subMaskId: string) => {
       const { selectedImage, adjustments, patchesSentToBackend } = useEditorStore.getState();
       if (!selectedImage?.path) return;
 
-      const patchDefinitionForBackend = adjustments.aiPatches?.find((p: AiPatch) =>
-        p.subMasks.some((sm: SubMask) => sm.id === subMaskId),
-      );
-      if (!patchDefinitionForBackend) return;
-      const patchId = patchDefinitionForBackend.id;
-      const previousParameters = patchDefinitionForBackend.subMasks.find(
-        (sm: SubMask) => sm.id === subMaskId,
-      )?.parameters;
+      const patch = adjustments.aiPatches?.find((p: AiPatch) => p.subMasks.some((sm: SubMask) => sm.id === subMaskId));
+      const repair = patch?.subMasks.find((sm: SubMask) => sm.type in REPAIR_COMMANDS);
+      if (!patch || !repair) return;
+      const patchId = patch.id;
+      if (repairsInFlight.has(patchId)) {
+        repairsPending.add(patchId);
+        return;
+      }
+      repairsInFlight.add(patchId);
 
       patchesSentToBackend.add(patchId);
       setAdjustments((prev: Partial<Adjustments>) => ({
@@ -93,60 +190,20 @@ export function useAiMasking() {
       }));
 
       try {
-        const isLiquify = patchDefinitionForBackend.subMasks.some((sm: SubMask) => sm.type === 'liquify');
-        const isRetouch = patchDefinitionForBackend.subMasks.some((sm: SubMask) => sm.type === 'retouch');
-        // the brushed repairs each have their own command, named by their type
-        const repairCommands: Record<string, string> = {
-          'face-restore': 'generate_face_restore_patch',
-          deblur: 'generate_deblur_patch',
-          'dust-removal': 'generate_dust_patch',
-          'wire-removal': 'generate_wire_patch',
-        };
-        const repair = patchDefinitionForBackend.subMasks.find((sm: SubMask) => sm.type in repairCommands);
-        const command = isLiquify
-          ? 'generate_liquify_patch'
-          : isRetouch
-            ? 'generate_retouch_patch'
-            : repair
-              ? repairCommands[repair.type]
-              : 'generate_manual_cleanup_patch';
-
-        const newPatchDataJson: any = await invoke(command, {
+        const newPatchDataJson: any = await invoke(REPAIR_COMMANDS[repair.type], {
           currentAdjustments: adjustments,
-          patchDefinition: patchDefinitionForBackend,
-          sourcePoint: source ? [source.x, source.y] : null,
-          sourceVariant,
+          patchDefinition: patch,
         });
-
-        const { sourceX, sourceY, ...newPatchData } = JSON.parse(newPatchDataJson);
+        const newPatchData = JSON.parse(newPatchDataJson);
         patchesSentToBackend.delete(patchId);
-
-        const adoptPickedSource = (sm: SubMask) =>
-          sourceX !== undefined &&
-          sm.id === subMaskId &&
-          sm.parameters?.sourceX === previousParameters?.sourceX &&
-          sm.parameters?.sourceY === previousParameters?.sourceY;
-
         setAdjustments((prev: Partial<Adjustments>) => ({
           ...prev,
           aiPatches: prev.aiPatches?.map((p: AiPatch) =>
-            p.id === patchId
-              ? {
-                  ...p,
-                  patchData: newPatchData,
-                  isLoading: false,
-                  subMasks: p.subMasks.map((sm: SubMask) =>
-                    adoptPickedSource(sm)
-                      ? { ...sm, parameters: { ...sm.parameters, sourceX, sourceY, sourceVariant } }
-                      : sm,
-                  ),
-                }
-              : p,
+            p.id === patchId ? { ...p, patchData: newPatchData, isLoading: false } : p,
           ),
         }));
       } catch (err: any) {
         patchesSentToBackend.delete(patchId);
-
         if (!String(err).includes('cancelled')) {
           toast.error(`Patch Generation Failed: ${err.message || String(err)}`);
         }
@@ -154,6 +211,9 @@ export function useAiMasking() {
           ...prev,
           aiPatches: prev.aiPatches?.map((p: AiPatch) => (p.id === patchId ? { ...p, isLoading: false } : p)),
         }));
+      } finally {
+        repairsInFlight.delete(patchId);
+        if (repairsPending.delete(patchId)) handleRepair(subMaskId);
       }
     },
     [setAdjustments],
@@ -239,9 +299,8 @@ export function useAiMasking() {
       }));
 
       try {
-        const transformAdjustments = getTransformAdjustments(adjustments);
         const newMaskParams: any = await invoke(Invokes.GenerateAiSubjectMask, {
-          jsAdjustments: transformAdjustments,
+          jsAdjustments: unretouched(adjustments),
           endPoint: [endPoint.x, endPoint.y],
           flipHorizontal: adjustments.flipHorizontal,
           flipVertical: adjustments.flipVertical,
@@ -256,7 +315,11 @@ export function useAiMasking() {
         const subMaskToUpdate = adjustments.aiPatches
           ?.find((p: AiPatch) => p.id === patchId)
           ?.subMasks.find((sm: SubMask) => sm.id === subMaskId);
-        const finalSubMaskParams: any = { ...subMaskToUpdate?.parameters, ...newMaskParams };
+        const finalSubMaskParams: any = {
+          ...subMaskToUpdate?.parameters,
+          ...newMaskParams,
+          anchor: geometryAnchor(adjustments),
+        };
         const updatedAdjustmentsForBackend = {
           ...adjustments,
           aiPatches: adjustments.aiPatches.map((p: AiPatch) =>
@@ -359,12 +422,11 @@ export function useAiMasking() {
     registerAiTask(subMaskId, 'subject');
 
     try {
-      const transformAdjustments = getTransformAdjustments(adjustments);
       const isInpaintMask = !!adjustments.aiPatches?.some((p: AiPatch) =>
         p.subMasks.some((sm: SubMask) => sm.id === subMaskId),
       );
       const newParameters = await invoke<Record<string, unknown>>(Invokes.GenerateAiSubjectMask, {
-        jsAdjustments: transformAdjustments,
+        jsAdjustments: unretouched(adjustments),
         endPoint: [endPoint.x, endPoint.y],
         flipHorizontal: adjustments.flipHorizontal,
         flipVertical: adjustments.flipVertical,
@@ -380,7 +442,11 @@ export function useAiMasking() {
         adjustments.masks?.flatMap((m: MaskContainer) => m.subMasks).find((sm: SubMask) => sm.id === subMaskId) ||
         adjustments.aiPatches?.flatMap((p: AiPatch) => p.subMasks).find((sm: SubMask) => sm.id === subMaskId);
 
-      const mergedParameters = { ...(subMask?.parameters || {}), ...newParameters };
+      const mergedParameters = {
+        ...(subMask?.parameters || {}),
+        ...newParameters,
+        anchor: geometryAnchor(adjustments),
+      };
       patchesSentToBackend.delete(subMaskId);
       updateSubMask(subMaskId, { parameters: mergedParameters });
     } catch (error) {
@@ -398,9 +464,8 @@ export function useAiMasking() {
     registerAiTask(subMaskId, 'depth');
 
     try {
-      const transformAdjustments = getTransformAdjustments(adjustments);
       const newParameters = await invoke<Record<string, unknown>>('generate_ai_depth_mask', {
-        jsAdjustments: transformAdjustments,
+        jsAdjustments: unretouched(adjustments),
         path: selectedImage.path,
         minDepth: parameters.minDepth ?? 20,
         maxDepth: parameters.maxDepth ?? 100,
@@ -418,9 +483,14 @@ export function useAiMasking() {
         adjustments.masks?.flatMap((m: MaskContainer) => m.subMasks).find((sm: SubMask) => sm.id === subMaskId) ||
         adjustments.aiPatches?.flatMap((p: AiPatch) => p.subMasks).find((sm: SubMask) => sm.id === subMaskId);
 
-      const mergedParameters = { ...(subMask?.parameters || {}), ...newParameters };
+      const mergedParameters = {
+        ...(subMask?.parameters || {}),
+        ...newParameters,
+        anchor: geometryAnchor(adjustments),
+      };
       patchesSentToBackend.delete(subMaskId);
       updateSubMask(subMaskId, { parameters: mergedParameters });
+      prepareClipMaps('depth');
     } catch (error) {
       if (!String(error).includes('cancelled')) {
         toast.error(`AI Depth Mask Failed: ${error}`);
@@ -436,9 +506,8 @@ export function useAiMasking() {
     registerAiTask(subMaskId, 'foreground');
 
     try {
-      const transformAdjustments = getTransformAdjustments(adjustments);
       const { noResult, ...newParameters } = await invoke<Record<string, unknown>>(Invokes.GenerateAiForegroundMask, {
-        jsAdjustments: transformAdjustments,
+        jsAdjustments: unretouched(adjustments),
         flipHorizontal: adjustments.flipHorizontal,
         flipVertical: adjustments.flipVertical,
         orientationSteps: adjustments.orientationSteps,
@@ -450,7 +519,11 @@ export function useAiMasking() {
         adjustments.masks?.flatMap((m: MaskContainer) => m.subMasks).find((sm: SubMask) => sm.id === subMaskId) ||
         adjustments.aiPatches?.flatMap((p: AiPatch) => p.subMasks).find((sm: SubMask) => sm.id === subMaskId);
 
-      const mergedParameters = { ...(subMask?.parameters || {}), ...newParameters };
+      const mergedParameters = {
+        ...(subMask?.parameters || {}),
+        ...newParameters,
+        anchor: geometryAnchor(adjustments),
+      };
       patchesSentToBackend.delete(subMaskId);
       updateSubMask(subMaskId, { parameters: mergedParameters });
       if (noResult) toast.error(`AI Foreground Mask Failed: ${noResult}`);
@@ -469,9 +542,8 @@ export function useAiMasking() {
     registerAiTask(subMaskId, 'sky');
 
     try {
-      const transformAdjustments = getTransformAdjustments(adjustments);
       const { noResult, ...newParameters } = await invoke<Record<string, unknown>>(Invokes.GenerateAiSkyMask, {
-        jsAdjustments: transformAdjustments,
+        jsAdjustments: unretouched(adjustments),
         path: selectedImage.path,
         flipHorizontal: adjustments.flipHorizontal,
         flipVertical: adjustments.flipVertical,
@@ -484,7 +556,11 @@ export function useAiMasking() {
         adjustments.masks?.flatMap((m: MaskContainer) => m.subMasks).find((sm: SubMask) => sm.id === subMaskId) ||
         adjustments.aiPatches?.flatMap((p: AiPatch) => p.subMasks).find((sm: SubMask) => sm.id === subMaskId);
 
-      const mergedParameters = { ...(subMask?.parameters || {}), ...newParameters };
+      const mergedParameters = {
+        ...(subMask?.parameters || {}),
+        ...newParameters,
+        anchor: geometryAnchor(adjustments),
+      };
       patchesSentToBackend.delete(subMaskId);
       updateSubMask(subMaskId, { parameters: mergedParameters });
       if (noResult) toast.error(`AI Sky Mask Failed: ${noResult}`);
@@ -503,9 +579,8 @@ export function useAiMasking() {
     registerAiTask(subMaskId, 'text');
 
     try {
-      const transformAdjustments = getTransformAdjustments(adjustments);
       const { noResult, ...newParameters } = await invoke<Record<string, unknown>>(Invokes.GenerateAiTextMask, {
-        jsAdjustments: transformAdjustments,
+        jsAdjustments: unretouched(adjustments),
         path: selectedImage.path,
         prompt: prompt.trim(),
         flipHorizontal: adjustments.flipHorizontal,
@@ -519,7 +594,11 @@ export function useAiMasking() {
         adjustments.masks?.flatMap((m: MaskContainer) => m.subMasks).find((sm: SubMask) => sm.id === subMaskId) ||
         adjustments.aiPatches?.flatMap((p: AiPatch) => p.subMasks).find((sm: SubMask) => sm.id === subMaskId);
 
-      const mergedParameters = { ...(subMask?.parameters || {}), ...newParameters };
+      const mergedParameters = {
+        ...(subMask?.parameters || {}),
+        ...newParameters,
+        anchor: geometryAnchor(adjustments),
+      };
       patchesSentToBackend.delete(subMaskId);
       updateSubMask(subMaskId, { parameters: mergedParameters });
       if (noResult) toast.error(`AI Text Mask Failed: ${noResult}`);
@@ -538,9 +617,8 @@ export function useAiMasking() {
     registerAiTask(subMaskId, 'face');
 
     try {
-      const transformAdjustments = getTransformAdjustments(adjustments);
       const { noResult, ...newParameters } = await invoke<Record<string, unknown>>(Invokes.GenerateAiFaceMask, {
-        jsAdjustments: transformAdjustments,
+        jsAdjustments: unretouched(adjustments),
         path: selectedImage.path,
         parts,
         method: method ?? null,
@@ -558,7 +636,7 @@ export function useAiMasking() {
       if (subMask?.parameters?.parts?.join() !== parts.join()) return;
       if ((subMask?.parameters?.method ?? 'landmarks') !== (method ?? 'landmarks')) return;
 
-      const mergedParameters = { ...subMask.parameters, ...newParameters };
+      const mergedParameters = { ...subMask.parameters, ...newParameters, anchor: geometryAnchor(adjustments) };
       patchesSentToBackend.delete(subMaskId);
       updateSubMask(subMaskId, { parameters: mergedParameters });
       if (noResult) toast.error(`AI Face Mask Failed: ${noResult}`);
@@ -578,9 +656,8 @@ export function useAiMasking() {
       adjustments?.aiPatches?.flatMap((p: AiPatch) => p.subMasks).find((sm: SubMask) => sm.id === activeAiSubMaskId);
 
     if (activeSubMask?.type === 'ai-subject' && selectedImage?.path) {
-      const transformAdjustments = getTransformAdjustments(adjustments);
       invoke('precompute_ai_subject_mask', {
-        jsAdjustments: transformAdjustments,
+        jsAdjustments: unretouched(adjustments),
         path: selectedImage.path,
       }).catch((err) => console.error('Failed to precompute AI subject mask:', err));
     }
@@ -593,7 +670,8 @@ export function useAiMasking() {
   return {
     updateSubMask,
     handleGenerativeReplace,
-    handleDirectPatch,
+    handleStampSource,
+    handleRepair,
     handleQuickErase,
     handleDeleteMaskContainer,
     handleDeleteAiPatch,

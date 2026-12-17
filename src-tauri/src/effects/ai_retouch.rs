@@ -171,7 +171,7 @@ pub fn apply<'a>(
     };
     let skin = where_to(
         &skin,
-        crate::effects::maps::effect_map_key(face_map, adjustments),
+        crate::effects::maps::effect_map_key(face_map, adjustments).version,
     );
     if [blend.width(), blend.height(), spots.width(), spots.height()].contains(&0) {
         return base;
