@@ -197,11 +197,10 @@ const FACE_RESTORER_SHA256: &str =
 // weights only, so like the wrinkle model it is put in the models folder by hand.
 pub const BLEMISH_FILENAME: &str = "abpn_blemish_detection.onnx";
 
-// The two deblurring networks, exported from their authors' weights by scripts/export_deblur_onnx.py
-// (both MIT): NAFNet trained on GoPro camera shake, and Restormer trained on single-image defocus. RGB
-// 0..1 in, deblurred out, any size that is a multiple of 16. Nothing hosts them as ONNX, so they are put
-// in the models folder by hand.
-pub const DEBLUR_MOTION_FILENAME: &str = "deblur_motion_nafnet.onnx";
+// Restormer trained on single-image defocus, exported from its authors' weights by
+// scripts/export_deblur_onnx.py (MIT). RGB 0..1 in, deblurred out, any size that is a multiple of 16.
+// Nothing hosts it as ONNX, so it is put in the models folder by hand. Motion blur is taken out by the
+// shake reduction network: NAFNet, used before, returned pure noise on one tile in four of skin.
 pub const DEBLUR_DEFOCUS_FILENAME: &str = "deblur_defocus_restormer.onnx";
 /// ABPN's learned skin retouch, made by scripts/export_abpn_retouch_onnx.py: the blend layer that evens the
 /// skin, and the network that fills the spots the blemish detector finds.
@@ -1991,7 +1990,6 @@ fn reap_parked_sessions() {
 pub enum ManualModel {
     Wrinkles,
     Blemishes,
-    DeblurMotion,
     DeblurDefocus,
     RetouchBlend,
     RetouchInpaint,
@@ -2002,7 +2000,6 @@ impl ManualModel {
         match self {
             Self::Wrinkles => WRINKLE_FILENAME,
             Self::Blemishes => BLEMISH_FILENAME,
-            Self::DeblurMotion => DEBLUR_MOTION_FILENAME,
             Self::DeblurDefocus => DEBLUR_DEFOCUS_FILENAME,
             Self::RetouchBlend => RETOUCH_BLEND_FILENAME,
             Self::RetouchInpaint => RETOUCH_INPAINT_FILENAME,
@@ -2020,7 +2017,6 @@ impl ManualModel {
         match self {
             Self::Wrinkles => "wrinkle",
             Self::Blemishes => "blemish",
-            Self::DeblurMotion => "motion deblur",
             Self::DeblurDefocus => "defocus deblur",
             Self::RetouchBlend => "skin retouch blend",
             Self::RetouchInpaint => "skin retouch spot filler",

@@ -256,7 +256,13 @@ fn local_extreme(
 /// its input is out of the ordinary: black or coloured blocks far outside
 /// anything the blurred input holds nearby. A real deblur stays close to its
 /// neighbourhood's range, so those patches are found that way.
-fn broken_pixels(source: &[f32], steadied: &[f32], w: usize, h: usize) -> Vec<f32> {
+pub(crate) fn broken_pixels(
+    source: &[f32],
+    steadied: &[f32],
+    w: usize,
+    h: usize,
+    slack: f32,
+) -> Vec<f32> {
     let mut broken = vec![0.0f32; w * h];
     for c in 0..3 {
         let plane: Vec<f32> = source.par_chunks_exact(3).map(|px| px[c]).collect();
@@ -268,7 +274,7 @@ fn broken_pixels(source: &[f32], steadied: &[f32], w: usize, h: usize) -> Vec<f3
             .enumerate()
             .for_each(|(i, (b, px))| {
                 let v = px[c];
-                if !v.is_finite() || v < lo[i] - GUARD_SLACK || v > hi[i] + GUARD_SLACK {
+                if !v.is_finite() || v < lo[i] - slack || v > hi[i] + slack {
                     *b = 1.0;
                 }
             });
@@ -278,7 +284,7 @@ fn broken_pixels(source: &[f32], steadied: &[f32], w: usize, h: usize) -> Vec<f3
 
 /// Replaces whatever the network still got wrong by the input.
 fn guard_broken_patches(source: &[f32], steadied: &mut [f32], w: usize, h: usize) {
-    let broken = broken_pixels(source, steadied, w, h);
+    let broken = broken_pixels(source, steadied, w, h, GUARD_SLACK);
     let count = broken.iter().filter(|b| **b > 0.0).count();
     if count > 0 {
         log::warn!("Shake reduction: {count} broken network pixels replaced by the input");

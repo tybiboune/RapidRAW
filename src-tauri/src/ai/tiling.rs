@@ -285,8 +285,6 @@ pub fn run_ai_upscale(
     run_tiled(rgb_img, &infer, tile, scale, on_progress)
 }
 
-/// The deblurring networks look at a whole tile at once (NAFNet's channel attention pools over it), so
-/// a tile about the size they were tested at keeps them doing what they learned.
 const DEBLUR_TILE: TileParams = TileParams {
     cs: 384,
     margin: 32,
@@ -294,34 +292,48 @@ const DEBLUR_TILE: TileParams = TileParams {
     output: "output",
 };
 
-/// The tile sizes a deblurring network can be run at, largest first. Both take any multiple of 16.
-pub const DEBLUR_TILE_SIZES: [usize; 5] = [384, 320, 256, 192, 128];
+/// How far outside the range of the picture around it a deblurred pixel may be, and how many of a tile may
+/// be farther. A sharpened edge overshoots a little; a network that has gone wrong does it on whole areas.
+const DEBLUR_OVERSHOOT: f32 = 0.35;
+const DEBLUR_BROKEN_PIXELS: usize = 64;
 
-/// The tile sizes worth trying for a network that needs about `bytes_per_pixel` of video memory per
-/// pixel of a tile, when `free` is what the GPU has left: the largest that fits first, and at most three,
-/// each smaller than the last, for when one runs out after all.
-pub fn deblur_tiles_for(free: Option<u64>, bytes_per_pixel: u64) -> Vec<usize> {
-    let fits =
-        |cs: usize| free.is_none_or(|free| (cs * cs) as u64 * bytes_per_pixel * 5 / 4 < free);
-    let first = DEBLUR_TILE_SIZES
-        .iter()
-        .position(|&cs| fits(cs))
-        .unwrap_or(DEBLUR_TILE_SIZES.len() - 1);
-    DEBLUR_TILE_SIZES[first..].iter().copied().take(3).collect()
+/// The tile a deblurring network made, or the picture itself where the network went wrong: now and then
+/// one answers with noise many times brighter than any picture can be.
+fn kept_if_sound(source: Array4<f32>, output: Array4<f32>) -> Array4<f32> {
+    if source.dim() != output.dim() {
+        return output;
+    }
+    let (_, _, h, w) = source.dim();
+    let interleaved = |tile: &Array4<f32>| -> Vec<f32> {
+        (0..w * h * 3)
+            .map(|i| tile[[0, i % 3, i / 3 / w, i / 3 % w]])
+            .collect()
+    };
+    let broken = crate::ai::shake_reduction::broken_pixels(
+        &interleaved(&source),
+        &interleaved(&output),
+        w,
+        h,
+        DEBLUR_OVERSHOOT,
+    );
+    let count = broken.iter().filter(|b| **b > 0.0).count();
+    if count > DEBLUR_BROKEN_PIXELS {
+        log::warn!("Deblur: the network went wrong on a tile ({count} pixels), left as it was");
+        return source;
+    }
+    output
 }
 
 pub fn run_ai_deblur(
     rgb_img: &Rgb32FImage,
     session: &Mutex<Session>,
-    tile: usize,
     on_progress: &dyn Fn(f32),
 ) -> Result<Rgb32FImage> {
-    let infer = |tile| run_plain(session, tile);
-    let params = TileParams {
-        cs: tile,
-        ..DEBLUR_TILE
+    let infer = |tile: Array4<f32>| {
+        let output = run_plain(session, tile.clone())?;
+        Ok(kept_if_sound(tile, output))
     };
-    run_tiled(rgb_img, &infer, params, 1, on_progress)
+    run_tiled(rgb_img, &infer, DEBLUR_TILE, 1, on_progress)
 }
 
 pub const RAWFORGE_TILE_SIZE: usize = 256;
@@ -432,34 +444,37 @@ mod tests {
             .unwrap();
     }
 
-    // A deblurring network is run at the largest tile the free video memory allows, with smaller ones to
-    // fall back on, and gives the picture back whole at any of them.
     #[test]
-    fn deblur_tiles_follow_the_free_video_memory() {
-        // Restormer needs about 22 KB a pixel: with 3 GB free, 384 px does not fit and 320 px does
-        assert_eq!(
-            deblur_tiles_for(Some(3_000_000_000), 22_000),
-            vec![320, 256, 192]
-        );
-        assert_eq!(deblur_tiles_for(None, 22_000), vec![384, 320, 256]);
-        // nothing fits: the smallest is still tried
-        assert_eq!(deblur_tiles_for(Some(1), 22_000), vec![128]);
-
+    fn deblur_tiles_give_the_picture_back_whole() {
         let img = Rgb32FImage::from_fn(700, 450, |x, y| {
             let v = 0.5 + 0.4 * ((x as f32 * 0.05).sin() * (y as f32 * 0.07).cos());
             image::Rgb([v, 1.0 - v, v * 0.5])
         });
         let same = |tile: Array4<f32>| -> Result<Array4<f32>> { Ok(tile) };
-        for cs in DEBLUR_TILE_SIZES {
-            let params = TileParams { cs, ..DEBLUR_TILE };
-            let out = run_tiled(&img, &same, params, 1, &|_| {}).unwrap();
-            let worst = out
-                .as_raw()
-                .iter()
-                .zip(img.as_raw())
-                .map(|(a, b)| (a - b).abs())
-                .fold(0.0, f32::max);
-            assert!(worst < 1e-4, "{cs} px tiles changed the picture by {worst}");
+        let out = run_tiled(&img, &same, DEBLUR_TILE, 1, &|_| {}).unwrap();
+        let worst = out
+            .as_raw()
+            .iter()
+            .zip(img.as_raw())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        assert!(worst < 1e-4, "the tiles changed the picture by {worst}");
+    }
+
+    // A deblurred tile is kept, one the network filled with noise is left as it was.
+    #[test]
+    fn a_tile_the_network_broke_is_left_as_it_was() {
+        let source = Array4::from_shape_fn((1, 3, 64, 64), |(_, c, y, x)| {
+            0.1 + 0.02 * c as f32 + 0.001 * (x + y) as f32
+        });
+        let sharpened = source.mapv(|v| v * 1.2);
+        assert_eq!(kept_if_sound(source.clone(), sharpened.clone()), sharpened);
+        let mut broken = sharpened;
+        for y in 0..20 {
+            for x in 0..20 {
+                broken[[0, 1, y, x]] = if (x + y) % 2 == 0 { 50.0 } else { -50.0 };
+            }
         }
+        assert_eq!(kept_if_sound(source.clone(), broken), source);
     }
 }

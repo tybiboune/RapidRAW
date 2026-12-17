@@ -27,7 +27,7 @@ working; a change that would undo or break one of them is left out.
 | DxO denoising | an installed **DxO PhotoLab** (commercial) | the app drives PhotoLab itself |
 | Skin > Lines (wrinkle detection) | `ffhq_wrinkle_unet.onnx` | not hosted anywhere (CC BY-NC-SA weights): put in the models folder by hand |
 | Skin spots detection, AI skin retouch | `abpn_blemish_detection.onnx`, `abpn_retouch_blend.onnx`, `abpn_retouch_inpaint.onnx` | exported from Alibaba's ABPN weights with `scripts/export_blemish_onnx.py` and `scripts/export_abpn_retouch_onnx.py`, put in the models folder by hand |
-| Deblur | `deblur_motion_nafnet.onnx`, `deblur_defocus_restormer.onnx` | exported with `scripts/export_deblur_onnx.py`, put in the models folder by hand |
+| Deblur, *Out of focus* mode | `deblur_defocus_restormer.onnx` | exported with `scripts/export_deblur_onnx.py`, put in the models folder by hand |
 
 The models folder is `%APPDATA%\io.github.CyberTimon.RapidRAW\models`. The other new models (face parser,
 CodeFormer, RealPLKSR ×4, RawForge) download by themselves on first use, like RapidRAW's own. Several face models

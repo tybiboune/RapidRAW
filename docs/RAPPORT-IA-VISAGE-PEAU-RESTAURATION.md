@@ -40,7 +40,7 @@ Ce document décrit tout ce qui a été ajouté ou modifié dans RapidRAW sur ce
 | Peau trouvée par IA | Effets → Peau → **Skin found by** : Landmarks / AI parsing / Both | SegFormer face parsing |
 | Masques de parties du visage plus fins | Masques → IA → **Face** → **Found by** + 3 nouvelles parties (oreilles, cou, lunettes) | SegFormer face parsing |
 | Restauration de visage | Panneau IA → outils de retouche → **Restore Face** (pinceau) | CodeFormer |
-| Défloutage | Panneau IA → outils de retouche → **Deblur** (pinceau) | NAFNet (bougé) / Restormer (mise au point) |
+| Défloutage | Panneau IA → outils de retouche → **Deblur** (pinceau) | FFTformer (bougé) / Restormer (mise au point) |
 | Taches de capteur | Panneau IA → outils de retouche → **Dust Spots** (pinceau) | Détection et correction par calcul |
 | Fils électriques | Panneau IA → outils de retouche → **Power Lines** (pinceau) | Détection et remplissage par calcul |
 | Agrandissement ×4 | Détails → Super résolution → **×2 / ×4** | RealPLKSR de darktable |
@@ -68,10 +68,10 @@ Il y a deux modes d'installation :
 | SegFormer-B5 face parsing | `face_parsing_segformer_b5.onnx` | 340 Mo | Automatique | [jonathandinu/face-parsing](https://huggingface.co/jonathandinu/face-parsing) | Recherche / non commercial (CelebAMask-HQ) |
 | CodeFormer | `codeformer.onnx` | 377 Mo | Automatique | [facefusion-assets](https://github.com/facefusion/facefusion-assets/releases/tag/models-3.0.0) | S-Lab 1.0 (non commercial) |
 | RealPLKSR ×4 | `realplksr_x4_darktable.onnx` | 30 Mo | Automatique | [darktable-org/upscale-realplksr-onnx](https://huggingface.co/darktable-org/upscale-realplksr-onnx) | MIT |
-| NAFNet GoPro (bougé) | `deblur_motion_nafnet.onnx` | 69 Mo | Manuelle, [`scripts/export_deblur_onnx.py`](../scripts/export_deblur_onnx.py) | [megvii-research/NAFNet](https://github.com/megvii-research/NAFNet) | MIT |
-| Restormer (mise au point) | `deblur_defocus_restormer.onnx` | 107 Mo | Manuelle, même script | [swz30/Restormer](https://github.com/swz30/Restormer) | MIT |
+| FFTformer (bougé), le modèle de Shake Reduction | `fftformer_realblur_j_rapidraw_fp16.onnx` (carte graphique) ou `fftformer_realblur_j_rapidraw.onnx` (processeur) | 38 Mo / 74 Mo | Automatique | [kkkls/FFTformer](https://github.com/kkkls/FFTformer) | MIT |
+| Restormer (mise au point) | `deblur_defocus_restormer.onnx` | 107 Mo | Manuelle, [`scripts/export_deblur_onnx.py`](../scripts/export_deblur_onnx.py) | [swz30/Restormer](https://github.com/swz30/Restormer) | MIT |
 
-**Sur ce PC, les quatre modèles à installation manuelle sont déjà en place** : rides, défauts, et les deux de défloutage. Les trois automatiques se téléchargeront à la première utilisation.
+**Sur ce PC, les trois modèles à installation manuelle sont déjà en place** : rides, défauts et mise au point (Restormer). Les modèles automatiques se téléchargent à la première utilisation.
 
 Chaque export a été comparé au modèle PyTorch d'origine sur la même entrée :
 
@@ -79,7 +79,6 @@ Chaque export a été comparé au modèle PyTorch d'origine sur la même entrée
 |---|---|
 | Rides | 1,5 × 10⁻⁶ |
 | Défauts | 1,4 × 10⁻⁷ |
-| NAFNet | 1,1 × 10⁻⁴ |
 | Restormer | 1,2 × 10⁻⁶ |
 
 Les scripts d'export lisent les poids PyTorch en mode `weights_only=True` : seuls les tenseurs sont lus, aucun code contenu dans le fichier n'est exécuté.
@@ -262,11 +261,11 @@ CodeFormer tourne sur le processeur, pour la robustesse (environ 2 s par visage)
 - Peindre une zone sans visage : un message « No faces found » doit s'afficher.
 - Bords du patch invisibles à 100 % de zoom.
 
-### 5.2 Deblur (NAFNet / Restormer)
+### 5.2 Deblur (FFTformer / Restormer)
 
 **Ce que ça fait.** Le flou est réduit dans la zone peinte. Deux types de flou sont proposés :
 
-- **Camera shake** (bougé) : NAFNet, entraîné sur le jeu GoPro.
+- **Camera shake** (bougé) : FFTformer, entraîné sur le jeu RealBlur. C'est le modèle de **Shake Reduction**. Il remplace NAFNet, qui rendait du bruit pur sur environ une tuile de peau sur quatre (16 sur 66 lors des essais).
 - **Out of focus** (mise au point manquée) : Restormer, entraîné sur DPDD.
 
 **Utilisation.** Outil **Deblur**, choisir *Blur* : Camera shake ou Out of focus, puis peindre. Deux réglages :
@@ -274,7 +273,7 @@ CodeFormer tourne sur le processeur, pour la robustesse (environ 2 s par visage)
 - **Blur Size** (0 par défaut) : la largeur du flou. 0 correspond à un flou d'un ou deux pixels, traité en pleine taille. Plus la valeur monte, plus la zone est traitée sur une copie réduite (jusqu'au quart à 100), où le flou retrouve la taille vue à l'entraînement. Seule la correction est remise à l'échelle et ajoutée, ce qui préserve le grain fin de l'image.
 - **Strength** (80 par défaut) : la part de la correction conservée.
 
-**Implémentation.** `deblur` dans [`repair.rs`](../src-tauri/src/retouch/repair.rs). Le traitement se fait par tuiles de 384 px avec recouvrement (`run_ai_deblur` dans [`tiling.rs`](../src-tauri/src/ai/tiling.rs)) : NAFNet regarde toute sa tuile, et cette taille correspond à celle de ses tests. Les modèles sont du type « manuel ».
+**Implémentation.** `deblur` dans [`repair.rs`](../src-tauri/src/retouch/repair.rs). Le traitement se fait par tuiles de 384 px avec recouvrement (`run_ai_deblur` dans [`tiling.rs`](../src-tauri/src/ai/tiling.rs)). Une tuile dont le résultat sort de l'image d'origine de façon aberrante est laissée telle quelle (`kept_if_sound`), et un changement de luminosité ou de couleur étendu à toute la zone est retiré (`drop_wide_shift`) : seule la netteté change. Le modèle Restormer est du type « manuel ».
 
 **À tester.**
 
@@ -373,7 +372,7 @@ Le prototype Python a été corrigé et validé : trois taches de synthèse rame
    - Skin found by → AI parsing ([section 4](#4-segmentation-fine-du-visage)).
 4. **Masques Face** : les trois méthodes et les trois nouvelles parties ([section 4](#4-segmentation-fine-du-visage)).
 5. **Restore Face** ([5.1](#51-restore-face-codeformer)) : le premier usage télécharge 377 Mo.
-6. **Deblur** : bougé, puis mise au point ([5.2](#52-deblur-nafnet--restormer)).
+6. **Deblur** : bougé, puis mise au point ([5.2](#52-deblur-fftformer--restormer)).
 7. **Dust Spots** sur un ciel ([5.3](#53-dust-spots-taches-de-capteur)).
 8. **Power Lines** sur un ciel ([5.4](#54-power-lines-fils-électriques)).
 9. **×4** ([section 6](#6-agrandissement-4)).
@@ -403,7 +402,7 @@ Pour chaque problème, noter : la photo (taille, boîtier), l'outil, les réglag
 | Prettier | Passe. |
 | Traductions (`npm run i18n:check`) | Passe : 17 langues, formes plurielles comprises. |
 | Exports ONNX | Comparés à PyTorch (écarts en [section 2](#2-les-modèles-et-leur-installation)). |
-| Modèles sur photos réelles (Python, onnxruntime) | Segmentation, CodeFormer, défauts, rides, ×4, NAFNet, Restormer : sorties correctes sur des portraits d'exemple. |
+| Modèles sur photos réelles (Python, onnxruntime) | Segmentation, CodeFormer, défauts, rides, ×4, NAFNet (remplacé depuis par FFTformer), Restormer : sorties correctes sur des portraits d'exemple. |
 | Taches pigmentaires et teint | Copie numpy du calcul du shader, essayée sur trois portraits ; la première version (ombres prises pour des taches) a été corrigée. |
 | Taches de capteur et fils | Copie numpy des algorithmes sur des ciels de synthèse : taches corrigées à 1–3 niveaux du ciel, fil entièrement rempli. |
 | **Fonctionnement dans RapidRAW** | **Non testé.** |
@@ -477,7 +476,7 @@ Pour chaque problème, noter : la photo (taille, boîtier), l'outil, les réglag
 | CodeFormer | S-Lab License 1.0 | Non commercial |
 | Détecteur ABPN (Alibaba) | Apache-2.0 | Libre |
 | RealPLKSR ×4 (darktable) | MIT | Libre |
-| NAFNet, Restormer | MIT | Libre |
+| FFTformer, Restormer | MIT | Libre |
 | Code ajouté à RapidRAW | Licence du dépôt (AGPL-3.0) | — |
 
 Les poids des modèles ne sont pas dans le dépôt Git : ils sont téléchargés ou installés à part.

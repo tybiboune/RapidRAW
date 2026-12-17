@@ -1,5 +1,5 @@
 use std::io::Cursor;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use base64::{Engine as _, engine::general_purpose};
 use image::{DynamicImage, GenericImageView, GrayImage, Rgb, RgbImage, RgbaImage};
@@ -861,7 +861,7 @@ fn encode_generated_patch(
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// This fork's brushed repairs: Restore Face (CodeFormer), Deblur (NAFNet / Restormer), Dust Spots and Power
+// This fork's brushed repairs: Restore Face (CodeFormer), Deblur (FFTformer / Restormer), Dust Spots and Power
 // Lines. Each one is made once, from the picture with the patches before it, and kept as a fill patch
 // (`patchData` with its colour, mask and place), which the live retouch layer (retouch::live) draws anchored
 // to the picture like a generative fill.
@@ -1102,9 +1102,9 @@ pub async fn generate_face_restore_patch(
     brushed.patch_in(&color_image, false)
 }
 
-/// Deblurs the brushed area: camera shake with NAFNet, missed focus with Restormer. The brush's blur
-/// size says how wide the blur is, so a wide one is worked on a smaller copy where it is the size the
-/// networks learned on; its strength, how much of the change is kept.
+/// Deblurs the brushed area: camera shake with the shake reduction network, missed focus with Restormer. The
+/// brush's blur size says how wide the blur is, so a wide one is worked on a smaller copy where it is the size
+/// the networks learned on; its strength, how much of the change is kept.
 #[tauri::command]
 pub async fn generate_deblur_patch(
     patch_definition: AiPatchDefinition,
@@ -1122,67 +1122,44 @@ pub async fn generate_deblur_patch(
         "deblur",
         "Deblur",
     )?;
-    let model = match brushed
+    let is_defocus = brushed
         .parameters
         .get("deblurMode")
         .and_then(|v| v.as_str())
-    {
-        Some("defocus") => models::ManualModel::DeblurDefocus,
-        _ => models::ManualModel::DeblurMotion,
-    };
+        == Some("defocus");
     // 0 is a blur of a pixel or two, worked at full size; 100 is a wide one, worked at a quarter
     let scale = 1.0 / (1.0 + 3.0 * brushed.share("blurSize", 0.0));
     let strength = brushed.share("strength", 80.0);
-    // About how much video memory each network takes per pixel of a tile, measured on DirectML:
-    // Restormer's attention at every level makes it the hungry one.
-    let bytes_per_pixel = match model {
-        models::ManualModel::DeblurDefocus => 22_000,
-        _ => 6_000,
-    };
-    // The largest tile the free video memory allows, then smaller ones on a fresh session when the GPU
-    // runs out after all (DirectML cannot go on with a session that ran out). After three, the CPU.
-    // a model kept on the processor has the memory it needs, so it runs at the largest tile
-    let free = if model.gpu_capable() {
-        models::gpu_memory_headroom()
-    } else {
-        None
-    };
-    let tiles = crate::ai::tiling::deblur_tiles_for(free, bytes_per_pixel);
-    match free {
-        Some(free) => log::info!(
-            "Deblur ({model:?}) on the GPU: {} MB of video memory free, tiles to try {tiles:?}",
-            free / (1024 * 1024)
-        ),
-        None => log::info!(
-            "Deblur ({model:?}) on the processor, tiles of {} px",
-            tiles[0]
-        ),
-    }
-    // NAFNet and Restormer learned on sRGB pictures
+    // the networks learned on sRGB pictures
     let source = Arc::new(in_srgb(&brushed.source));
     let mut last_error = String::new();
-    for tile in tiles
-        .into_iter()
-        .chain(std::iter::once(crate::ai::tiling::DEBLUR_TILE_SIZES[0]))
-    {
-        let session = models::get_or_init_manual_model(
-            &app_handle,
-            &state.ai_state,
-            &state.ai_init_lock,
-            model,
-        )
-        .await
+    // When the GPU runs out of video memory its other models are dropped, and a fresh session is tried once:
+    // DirectML cannot go on with one that ran out.
+    for _ in 0..2 {
+        let session = if is_defocus {
+            models::get_or_init_manual_model(
+                &app_handle,
+                &state.ai_state,
+                &state.ai_init_lock,
+                models::ManualModel::DeblurDefocus,
+            )
+            .await
+        } else {
+            models::load_shake_reduction_model(&app_handle, &state.ai_init_lock)
+                .await
+                .map(|session| Arc::new(Mutex::new(session)))
+        }
         .map_err(|e| e.to_string())?;
         let (source, bounds) = (source.clone(), brushed.bounds);
         let result = tauri::async_runtime::spawn_blocking(move || {
-            crate::retouch::repair::deblur(&source, bounds, &session, scale, strength, tile)
+            crate::retouch::repair::deblur(&source, bounds, &session, scale, strength)
         })
         .await
         .map_err(|e| e.to_string())?;
         match result {
             Ok(color_image) => return brushed.patch_in(&color_image, false),
             Err(e) if e.downcast_ref::<models::GpuOutOfMemory>().is_some() => {
-                log::info!("Deblur: the GPU gave up at {tile} px tiles, trying smaller");
+                log::info!("Deblur: the GPU ran out of memory");
                 last_error = e.to_string();
             }
             Err(e) => return Err(e.to_string()),

@@ -1,19 +1,15 @@
-"""Make the two deblurring models the Deblur touch-up tool reads, from their authors' PyTorch weights.
+"""Make the model the Deblur touch-up tool reads for out of focus areas, from its authors' PyTorch weights:
+Restormer single-image defocus deblurring (swz30/Restormer, MIT). Camera shake uses the model of Shake
+Reduction, which RapidRAW downloads by itself.
 
-- motion / camera shake: NAFNet-GoPro-width32 (megvii-research/NAFNet, MIT)
-- out of focus: Restormer single-image defocus deblurring (swz30/Restormer, MIT)
-
-The networks are rebuilt by spandrel from the weights alone, and exported with the height and width
-left free and named "h" and "w", which is what RapidRAW pins to its tile size. The files go in
+The network is rebuilt by spandrel from the weights alone, and exported with the height and width
+left free and named "h" and "w", which is what RapidRAW pins to its tile size. The file goes in
 RapidRAW's models folder (on Windows %APPDATA%\\io.github.CyberTimon.RapidRAW\\models).
 
 Needs: torch, spandrel, spandrel_extra_arches, onnx, onnxruntime, numpy.
 
-    curl -L -o NAFNet-GoPro-width32.pth \
-        https://huggingface.co/mikestealth/nafnet-models/resolve/main/NAFNet-GoPro-width32.pth
     curl -L -o restormer_defocus.pth \
         https://github.com/swz30/Restormer/releases/download/v1.0/single_image_defocus_deblurring.pth
-    python export_deblur_onnx.py NAFNet-GoPro-width32.pth deblur_motion_nafnet.onnx
     python export_deblur_onnx.py restormer_defocus.pth deblur_defocus_restormer.onnx
 
 In: "input", 1x3xHxW, RGB 0..1 (H and W multiples of 16). Out: "output", the same, deblurred.
