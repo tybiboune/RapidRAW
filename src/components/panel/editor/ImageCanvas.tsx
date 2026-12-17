@@ -1960,6 +1960,8 @@ const ImageCanvas = memo(
         activeSubMask?.type === Mask.Retouch ||
         isRepairTool(activeSubMask?.type));
 
+    const isRepairActive = isAiEditing && isRepairTool(activeSubMask?.type);
+
     const isBrushActive =
       (isMasking || isAiEditing) &&
       (activeSubMask?.type === Mask.Brush ||
@@ -3757,17 +3759,22 @@ const ImageCanvas = memo(
     );
 
     const currentActiveSubMaskId = activeAiSubMaskId || activeMaskId;
-    const maskOpacity = isMaskAlone
-      ? 1
-      : isShowingOriginal || isSliderDragging || isMaskInteractionActive
-        ? 0
-        : isDirectPatchActive
-          ? (hoveredMarkerId === currentActiveSubMaskId && !isCloneOrHealActive) || isMaskControlHovered
-            ? 1
-            : 0
-          : isMaskControlHovered
-            ? 0
-            : 1;
+    // a repair changes the picture only once its stroke has ended and the network has run: until then the
+    // brushed area is what is shown of it
+    const isRepairAreaShown =
+      isRepairActive && !isShowingOriginal && (isMaskInteractionActive || !!(activeContainer as AiPatch).isLoading);
+    const maskOpacity =
+      isMaskAlone || isRepairAreaShown
+        ? 1
+        : isShowingOriginal || isSliderDragging || isMaskInteractionActive
+          ? 0
+          : isDirectPatchActive
+            ? (hoveredMarkerId === currentActiveSubMaskId && !isCloneOrHealActive) || isMaskControlHovered
+              ? 1
+              : 0
+            : isMaskControlHovered
+              ? 0
+              : 1;
 
     const imageBoxStyle: CSSProperties =
       imageRenderSize.width > 0 && imageRenderSize.height > 0
@@ -3855,7 +3862,12 @@ const ImageCanvas = memo(
               {displayedMaskOverlay && (
                 <svg
                   className="pointer-events-none"
-                  style={{ ...imageBoxStyle, opacity: maskOpacity, transition: 'opacity 300ms ease-in-out', zIndex: 3 }}
+                  style={{
+                    ...imageBoxStyle,
+                    opacity: maskOpacity,
+                    transition: isRepairAreaShown ? 'none' : 'opacity 300ms ease-in-out',
+                    zIndex: 3,
+                  }}
                 >
                   <image
                     href={displayedMaskOverlay.url}
