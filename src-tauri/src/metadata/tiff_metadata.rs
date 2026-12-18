@@ -203,7 +203,10 @@ fn write_main_ifd<W: Write + Seek>(
     Ok(())
 }
 
-fn tags_of_group(metadata: &Metadata, group: ExifTagGroup) -> impl Iterator<Item = &ExifTag> {
+pub(crate) fn tags_of_group(
+    metadata: &Metadata,
+    group: ExifTagGroup,
+) -> impl Iterator<Item = &ExifTag> {
     metadata
         .get_ifds()
         .iter()
