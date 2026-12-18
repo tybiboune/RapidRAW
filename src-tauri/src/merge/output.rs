@@ -214,6 +214,8 @@ pub fn save_output(output: MergeOutput) -> Result<String, String> {
                 make: &make,
                 model: &model,
                 baseline_exposure: exposure,
+                rendered: false,
+                metadata: None,
             };
             (encode_linear_dng(&output.image, &description)?, "dng")
         }

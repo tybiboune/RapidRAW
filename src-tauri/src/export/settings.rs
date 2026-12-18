@@ -154,6 +154,8 @@ impl ExportSettings {
         }
         match output_format.to_lowercase().as_str() {
             "jpg" | "jpeg" | "png" | "tif" | "tiff" | "webp" | "jxl" => self.color_space,
+            // a DNG keeps the working space's gamut: its pixels are taken back to linear light
+            "dng" => OutputColorSpace::Rec2020,
             _ => OutputColorSpace::Srgb,
         }
     }
@@ -273,7 +275,9 @@ pub fn render_output_precision(
     output_format: &str,
     export_settings: &ExportSettings,
 ) -> RenderOutputPrecision {
-    if export_settings.hdr_output(output_format) == Some(HdrOutput::Pq) {
+    if export_settings.hdr_output(output_format) == Some(HdrOutput::Pq)
+        || output_format.eq_ignore_ascii_case("dng")
+    {
         RenderOutputPrecision::Float
     } else if matches!(output_format.to_lowercase().as_str(), "tif" | "tiff")
         && export_settings.tiff_bit_depth == TiffBitDepth::Sixteen

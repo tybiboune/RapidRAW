@@ -35,6 +35,8 @@ fn encoder_bytes_per_pixel(output_format: &str, jpeg_quality: u8) -> u64 {
     match output_format.to_lowercase().as_str() {
         "jxl" if jpeg_quality == 100 => 90,
         "jxl" => 170,
+        // the float render, its linear copy and the compressed tiles
+        "dng" => 40,
         _ => 0,
     }
 }

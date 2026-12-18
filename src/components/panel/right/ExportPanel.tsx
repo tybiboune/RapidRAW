@@ -939,9 +939,14 @@ export default function ExportPanel({
                   )}
                 </PanelSection>
 
-                {[FileFormats.Jpeg, FileFormats.Png, FileFormats.Tiff, FileFormats.Webp, FileFormats.Jxl].includes(
-                  fileFormat as FileFormats,
-                ) && (
+                {[
+                  FileFormats.Jpeg,
+                  FileFormats.Png,
+                  FileFormats.Tiff,
+                  FileFormats.Webp,
+                  FileFormats.Jxl,
+                  FileFormats.Dng,
+                ].includes(fileFormat as FileFormats) && (
                   <PanelSection title={t('export.sections.metadata')}>
                     <Switch
                       checked={keepMetadata}

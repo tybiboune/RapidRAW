@@ -1,8 +1,13 @@
 use crate::merge::raster::Raster;
+use crate::metadata::tiff_metadata::tags_of_group;
 use crate::render::color_space::WORKING;
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use half::f16;
+use little_exif::endian::Endian;
+use little_exif::exif_tag_format::ExifTagFormat;
+use little_exif::ifd::ExifTagGroup;
+use little_exif::metadata::Metadata;
 use rayon::prelude::*;
 use std::io::Write;
 
@@ -13,6 +18,11 @@ const DEFLATE: u16 = 8;
 const LINEAR_RAW: u16 = 34892;
 const ILLUMINANT_D65: u16 = 21;
 const RATIONAL_DENOMINATOR: i32 = 1_000_000;
+const DEFAULT_BLACK_RENDER_NONE: u32 = 1;
+const EXIF_IFD: u16 = 34665;
+const GPS_IFD: u16 = 34853;
+const MAKE: u16 = 271;
+const MODEL: u16 = 272;
 
 const BYTE: u16 = 1;
 const ASCII: u16 = 2;
@@ -20,11 +30,19 @@ const SHORT: u16 = 3;
 const LONG: u16 = 4;
 const RATIONAL: u16 = 5;
 const SRATIONAL: u16 = 10;
+const FLOAT: u16 = 11;
 
 pub struct DngDescription<'a> {
     pub make: &'a str,
     pub model: &'a str,
     pub baseline_exposure: f32,
+    /// The pixels already hold the finished look (an export), not scene light (a merge): raw
+    /// developers are then told to add no tone curve and no black clipping of their own, so
+    /// Lightroom or Camera Raw shows the photo as RapiderRaw rendered it.
+    pub rendered: bool,
+    /// The source photo's EXIF (camera, lens, exposure, date), written into the DNG's own
+    /// Exif and GPS directories.
+    pub metadata: Option<&'a Metadata>,
 }
 
 struct Entry {
@@ -88,6 +106,38 @@ impl Entry {
         }
     }
 
+    fn floats(tag: u16, values: &[f32]) -> Self {
+        Entry {
+            tag,
+            kind: FLOAT,
+            count: values.len() as u32,
+            data: values.iter().flat_map(|v| v.to_le_bytes()).collect(),
+        }
+    }
+
+    fn exif(tag: &little_exif::exif_tag::ExifTag) -> Option<Self> {
+        let format = tag.format();
+        let mut data = tag.value_as_u8_vec(&Endian::Little);
+        if format == ExifTagFormat::STRING {
+            let end = data.iter().position(|&b| b == 0).unwrap_or(data.len());
+            data.truncate(end);
+            if data.trim_ascii().is_empty() {
+                return None;
+            }
+            data.push(0);
+        }
+        let size = format.bytes_per_component() as usize;
+        if data.is_empty() || data.len() % size != 0 {
+            return None;
+        }
+        Some(Entry {
+            tag: tag.as_u16(),
+            kind: format.as_u16(),
+            count: (data.len() / size) as u32,
+            data,
+        })
+    }
+
     fn signed_rationals(tag: u16, values: &[f64]) -> Self {
         Entry {
             tag,
@@ -149,6 +199,56 @@ fn xyz_to_working() -> Vec<f64> {
         .collect()
 }
 
+fn exif_entries(metadata: &Metadata, group: ExifTagGroup) -> Vec<Entry> {
+    tags_of_group(metadata, group)
+        .filter_map(Entry::exif)
+        .collect()
+}
+
+fn exif_text(metadata: Option<&Metadata>, tag: u16) -> Option<String> {
+    let entry = exif_entries(metadata?, ExifTagGroup::GENERIC)
+        .into_iter()
+        .find(|entry| entry.tag == tag)?;
+    let text = String::from_utf8_lossy(&entry.data);
+    let text = text.trim_matches(char::from(0)).trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// Writes one directory at the end of `out` (word aligned), its values after it, and returns
+/// where it starts. When two entries share a tag the first one given wins.
+fn write_ifd(out: &mut Vec<u8>, mut entries: Vec<Entry>) -> u32 {
+    entries.sort_by_key(|entry| entry.tag);
+    entries.dedup_by_key(|entry| entry.tag);
+    if out.len() % 2 == 1 {
+        out.push(0);
+    }
+    let ifd_offset = out.len();
+    let data_start = ifd_offset + 2 + entries.len() * 12 + 4;
+    let mut directory = Vec::with_capacity(entries.len() * 12);
+    let mut extra = Vec::new();
+    for entry in &entries {
+        directory.extend_from_slice(&entry.tag.to_le_bytes());
+        directory.extend_from_slice(&entry.kind.to_le_bytes());
+        directory.extend_from_slice(&entry.count.to_le_bytes());
+        if entry.data.len() <= 4 {
+            let mut inline = [0u8; 4];
+            inline[..entry.data.len()].copy_from_slice(&entry.data);
+            directory.extend_from_slice(&inline);
+        } else {
+            directory.extend_from_slice(&((data_start + extra.len()) as u32).to_le_bytes());
+            extra.extend_from_slice(&entry.data);
+            if extra.len() % 2 == 1 {
+                extra.push(0);
+            }
+        }
+    }
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&directory);
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&extra);
+    ifd_offset as u32
+}
+
 pub fn encode_linear_dng(raster: &Raster, description: &DngDescription) -> Result<Vec<u8>, String> {
     assert_eq!(raster.channels, CHANNELS, "DNG export expects RGB data");
     assert!(
@@ -179,8 +279,18 @@ pub fn encode_linear_dng(raster: &Raster, description: &DngDescription) -> Resul
         }
     }
 
-    let unique_model = format!("{} {}", description.make, description.model);
+    let metadata = description.metadata;
+    let make = match description.make.trim() {
+        "" => exif_text(metadata, MAKE).unwrap_or_default(),
+        make => make.to_string(),
+    };
+    let model = match description.model.trim() {
+        "" => exif_text(metadata, MODEL).unwrap_or_default(),
+        model => model.to_string(),
+    };
+    let unique_model = format!("{} {}", make, model);
     let unique_model = match unique_model.trim() {
+        "" if description.rendered => "RapiderRaw",
         "" => "RapidRAW Merge",
         name => name,
     };
@@ -191,8 +301,8 @@ pub fn encode_linear_dng(raster: &Raster, description: &DngDescription) -> Resul
         Entry::shorts(258, &[16; CHANNELS]),
         Entry::shorts(259, &[DEFLATE]),
         Entry::shorts(262, &[LINEAR_RAW]),
-        Entry::ascii(271, description.make),
-        Entry::ascii(272, description.model),
+        Entry::ascii(MAKE, &make),
+        Entry::ascii(MODEL, &model),
         Entry::shorts(274, &[1]),
         Entry::shorts(277, &[CHANNELS as u16]),
         Entry::shorts(284, &[1]),
@@ -212,33 +322,175 @@ pub fn encode_linear_dng(raster: &Raster, description: &DngDescription) -> Resul
         Entry::signed_rationals(50730, &[description.baseline_exposure as f64]),
         Entry::shorts(50778, &[ILLUMINANT_D65]),
     ];
-    entries.sort_by_key(|entry| entry.tag);
-
-    let ifd_offset = out.len() as u32;
-    out[4..8].copy_from_slice(&ifd_offset.to_le_bytes());
-    let mut data_offset = ifd_offset as usize + 2 + entries.len() * 12 + 4;
-    let mut directory = Vec::with_capacity(entries.len() * 12);
-    let mut extra = Vec::new();
-    for entry in &entries {
-        directory.extend_from_slice(&entry.tag.to_le_bytes());
-        directory.extend_from_slice(&entry.kind.to_le_bytes());
-        directory.extend_from_slice(&entry.count.to_le_bytes());
-        if entry.data.len() <= 4 {
-            let mut inline = [0u8; 4];
-            inline[..entry.data.len()].copy_from_slice(&entry.data);
-            directory.extend_from_slice(&inline);
-        } else {
-            directory.extend_from_slice(&(data_offset as u32).to_le_bytes());
-            extra.extend_from_slice(&entry.data);
-            if extra.len() % 2 == 1 {
-                extra.push(0);
+    if description.rendered {
+        entries.extend([
+            Entry::ascii(50936, "RapiderRaw rendering"),
+            Entry::floats(50940, &[0.0, 0.0, 1.0, 1.0]),
+            Entry::longs(51110, &[DEFAULT_BLACK_RENDER_NONE]),
+        ]);
+    }
+    if let Some(metadata) = metadata {
+        for (pointer, group) in [(EXIF_IFD, ExifTagGroup::EXIF), (GPS_IFD, ExifTagGroup::GPS)] {
+            let sub = exif_entries(metadata, group);
+            if !sub.is_empty() {
+                entries.push(Entry::longs(pointer, &[write_ifd(&mut out, sub)]));
             }
-            data_offset = ifd_offset as usize + 2 + entries.len() * 12 + 4 + extra.len();
+        }
+        entries.extend(exif_entries(metadata, ExifTagGroup::GENERIC));
+    }
+
+    let ifd_offset = write_ifd(&mut out, entries);
+    out[4..8].copy_from_slice(&ifd_offset.to_le_bytes());
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::color_space::{OutputColorSpace, REC2020};
+    use image::{DynamicImage, Rgb32FImage};
+    use little_exif::exif_tag::ExifTag;
+    use little_exif::filetype::FileExtension;
+    use little_exif::rational::uR64;
+    use std::collections::HashMap;
+
+    const ENCODED_GREY: f32 = 0.5;
+
+    fn camera_metadata() -> Metadata {
+        let mut metadata = Metadata::new();
+        metadata.set_tag(ExifTag::Make("NIKON CORPORATION".to_string()));
+        metadata.set_tag(ExifTag::Model("NIKON Z 8".to_string()));
+        metadata.set_tag(ExifTag::ExposureTime(vec![uR64 {
+            nominator: 1,
+            denominator: 250,
+        }]));
+        metadata.set_tag(ExifTag::Orientation(vec![6]));
+        metadata
+    }
+
+    /// The main directory's entries: tag to (type, raw value bytes).
+    fn main_tags(bytes: &[u8]) -> HashMap<u16, (u16, Vec<u8>)> {
+        let u16_at = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+        let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        assert_eq!(&bytes[..4], b"II*\0");
+        let ifd = u32_at(4) as usize;
+        (0..u16_at(ifd) as usize)
+            .map(|i| {
+                let at = ifd + 2 + i * 12;
+                let kind = u16_at(at + 2);
+                let size = match kind {
+                    1 | 2 | 6 | 7 => 1,
+                    3 | 8 => 2,
+                    4 | 9 | 11 => 4,
+                    _ => 8,
+                };
+                let len = size * u32_at(at + 4) as usize;
+                let value = if len <= 4 {
+                    bytes[at + 8..at + 8 + len].to_vec()
+                } else {
+                    let offset = u32_at(at + 8) as usize;
+                    bytes[offset..offset + len].to_vec()
+                };
+                (u16_at(at), (kind, value))
+            })
+            .collect()
+    }
+
+    fn text(tags: &HashMap<u16, (u16, Vec<u8>)>, tag: u16) -> String {
+        String::from_utf8(tags[&tag].1.clone())
+            .unwrap()
+            .trim_end_matches(char::from(0))
+            .to_string()
+    }
+
+    fn rendered_dng(metadata: Option<&Metadata>) -> Vec<u8> {
+        let grey = Rgb32FImage::from_pixel(300, 200, image::Rgb([ENCODED_GREY; 3]));
+        crate::export::encode::encode_rendered_dng(&DynamicImage::ImageRgb32F(grey), metadata)
+            .expect("the DNG encodes")
+    }
+
+    #[test]
+    fn the_working_space_is_the_space_exports_render_dngs_in() {
+        assert_eq!(WORKING, REC2020);
+        assert_eq!(OutputColorSpace::Rec2020.rgb(), WORKING);
+    }
+
+    #[test]
+    fn a_rendered_dng_tells_raw_developers_to_add_no_curve_of_their_own() {
+        let tags = main_tags(&rendered_dng(None));
+        let curve: Vec<f32> = tags[&50940]
+            .1
+            .chunks(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        assert_eq!((tags[&50940].0, curve), (FLOAT, vec![0.0, 0.0, 1.0, 1.0]));
+        assert_eq!(
+            tags[&51110].1,
+            DEFAULT_BLACK_RENDER_NONE.to_le_bytes().to_vec()
+        );
+        assert_eq!(text(&tags, 50708), "RapiderRaw");
+    }
+
+    #[test]
+    fn a_merge_dng_keeps_the_default_raw_rendering() {
+        let raster = Raster {
+            width: 8,
+            height: 8,
+            channels: 3,
+            data: vec![0.2; 8 * 8 * 3],
+        };
+        let bytes = encode_linear_dng(
+            &raster,
+            &DngDescription {
+                make: "",
+                model: "",
+                baseline_exposure: 0.0,
+                rendered: false,
+                metadata: None,
+            },
+        )
+        .unwrap();
+        let tags = main_tags(&bytes);
+        assert!(!tags.contains_key(&50940) && !tags.contains_key(&51110));
+        assert_eq!(text(&tags, 50708), "RapidRAW Merge");
+    }
+
+    #[test]
+    fn the_source_exif_goes_into_the_dng_but_not_its_orientation() {
+        let metadata = camera_metadata();
+        let bytes = rendered_dng(Some(&metadata));
+        let tags = main_tags(&bytes);
+        assert_eq!(text(&tags, MAKE), "NIKON CORPORATION");
+        assert_eq!(text(&tags, 50708), "NIKON CORPORATION NIKON Z 8");
+        assert_eq!(tags[&274].1, 1u16.to_le_bytes().to_vec());
+        assert!(tags.contains_key(&EXIF_IFD));
+
+        let read =
+            Metadata::new_from_vec(&bytes, FileExtension::TIFF).expect("the EXIF reads back");
+        let exposure = read
+            .get_tag(&ExifTag::ExposureTime(Vec::new()))
+            .next()
+            .expect("the exposure time is in the Exif directory");
+        assert_eq!(
+            exposure.value_as_u8_vec(&Endian::Little),
+            [1u32.to_le_bytes(), 250u32.to_le_bytes()].concat()
+        );
+    }
+
+    #[test]
+    fn the_app_reads_a_rendered_dng_back_as_the_linear_light_it_holds() {
+        let bytes = rendered_dng(None);
+        let (image, _) =
+            crate::decode::raw_processing::develop_raw_image(&bytes, false, 0.0, 0.0, false, None)
+                .expect("the DNG develops");
+        assert_eq!((image.width(), image.height()), (300, 200));
+        let expected = OutputColorSpace::Rec2020.curve().decode(ENCODED_GREY);
+        let pixel = image.to_rgb32f().get_pixel(150, 100).0;
+        for channel in pixel {
+            assert!(
+                (channel - expected).abs() < 0.01,
+                "{channel} should be {expected}"
+            );
         }
     }
-    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
-    out.extend_from_slice(&directory);
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&extra);
-    Ok(out)
 }
