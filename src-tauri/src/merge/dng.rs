@@ -32,17 +32,61 @@ const RATIONAL: u16 = 5;
 const SRATIONAL: u16 = 10;
 const FLOAT: u16 = 11;
 
+/// What a DNG written here holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DngContent {
+    /// Scene light from a merge, for the raw developer to render as it would a raw.
+    Merge,
+    /// The finished photo of an export: raw developers are told to add no tone curve and no black
+    /// clipping of their own, so Lightroom or Camera Raw shows it as RapiderRaw rendered it.
+    Rendered,
+    /// The photo of an export as it stands before the adjustments, with its repairs (AI denoise,
+    /// shake reduction, healing...) done; its adjustments go in a RapiderRaw sidecar next to it.
+    Repairs,
+}
+
 pub struct DngDescription<'a> {
     pub make: &'a str,
     pub model: &'a str,
     pub baseline_exposure: f32,
-    /// The pixels already hold the finished look (an export), not scene light (a merge): raw
-    /// developers are then told to add no tone curve and no black clipping of their own, so
-    /// Lightroom or Camera Raw shows the photo as RapiderRaw rendered it.
-    pub rendered: bool,
+    pub content: DngContent,
+    /// The camera neutral, in the DNG's own colour space (see `color_matrix`): the as-shot white.
+    pub as_shot_neutral: [f64; 3],
     /// The source photo's EXIF (camera, lens, exposure, date), written into the DNG's own
     /// Exif and GPS directories.
     pub metadata: Option<&'a Metadata>,
+}
+
+impl DngDescription<'_> {
+    pub const NEUTRAL: [f64; 3] = [1.0; 3];
+}
+
+/// The Software tag of the DNGs exports write. Their pixels have been through the raw develop
+/// already (colour noise reduction, hot pixels, capture sharpening), which is not done twice when
+/// one of them is opened here.
+pub const EXPORT_SOFTWARE: &str = "RapiderRaw";
+const MERGE_SOFTWARE: &str = "RapidRAW";
+
+/// Whether a DNG was written by a RapiderRaw export (see `EXPORT_SOFTWARE`).
+pub fn is_export_dng(file_bytes: &[u8]) -> bool {
+    use rawler::decoders::{RawDecodeParams, WellKnownIFD};
+    use rawler::rawsource::RawSource;
+    use rawler::tags::TiffCommonTag;
+    let source = RawSource::new_from_slice(file_bytes);
+    let Ok(decoder) = rawler::get_decoder(&source) else {
+        return false;
+    };
+    decoder
+        .ifd(&source, &RawDecodeParams::default(), WellKnownIFD::Root)
+        .ok()
+        .flatten()
+        .and_then(|tags| {
+            tags.get_entry(TiffCommonTag::Software)?
+                .value
+                .as_string()
+                .cloned()
+        })
+        .is_some_and(|software| software.trim_end_matches(char::from(0)) == EXPORT_SOFTWARE)
 }
 
 struct Entry {
@@ -192,6 +236,15 @@ fn encode_tile(raster: &Raster, tile_x: usize, tile_y: usize) -> Result<Vec<u8>,
         .map_err(|e| format!("Failed to compress DNG data: {}", e))
 }
 
+/// The DNG's ColorMatrix1 (XYZ to its camera space): the working space, or for a repairs DNG CIE XYZ
+/// itself, where every real colour stays positive once its white balance is undone.
+pub(crate) fn color_matrix(content: DngContent) -> Vec<f64> {
+    match content {
+        DngContent::Repairs => vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+        DngContent::Merge | DngContent::Rendered => xyz_to_working(),
+    }
+}
+
 fn xyz_to_working() -> Vec<f64> {
     let matrix = WORKING.to_xyz().inverse();
     (0..3)
@@ -289,9 +342,10 @@ pub fn encode_linear_dng(raster: &Raster, description: &DngDescription) -> Resul
         model => model.to_string(),
     };
     let unique_model = format!("{} {}", make, model);
+    let merge = description.content == DngContent::Merge;
     let unique_model = match unique_model.trim() {
-        "" if description.rendered => "RapiderRaw",
-        "" => "RapidRAW Merge",
+        "" if merge => "RapidRAW Merge",
+        "" => "RapiderRaw",
         name => name,
     };
     let mut entries = vec![
@@ -306,7 +360,14 @@ pub fn encode_linear_dng(raster: &Raster, description: &DngDescription) -> Resul
         Entry::shorts(274, &[1]),
         Entry::shorts(277, &[CHANNELS as u16]),
         Entry::shorts(284, &[1]),
-        Entry::ascii(305, "RapidRAW"),
+        Entry::ascii(
+            305,
+            if merge {
+                MERGE_SOFTWARE
+            } else {
+                EXPORT_SOFTWARE
+            },
+        ),
         Entry::shorts(317, &[FLOATING_POINT_PREDICTOR]),
         Entry::longs(322, &[TILE_SIZE as u32]),
         Entry::longs(323, &[TILE_SIZE as u32]),
@@ -317,12 +378,12 @@ pub fn encode_linear_dng(raster: &Raster, description: &DngDescription) -> Resul
         Entry::bytes(50707, &[1, 4, 0, 0]),
         Entry::ascii(50708, unique_model),
         Entry::longs(50717, &[1; CHANNELS]),
-        Entry::signed_rationals(50721, &xyz_to_working()),
-        Entry::rationals(50728, &[1.0; CHANNELS]),
+        Entry::signed_rationals(50721, &color_matrix(description.content)),
+        Entry::rationals(50728, &description.as_shot_neutral),
         Entry::signed_rationals(50730, &[description.baseline_exposure as f64]),
         Entry::shorts(50778, &[ILLUMINANT_D65]),
     ];
-    if description.rendered {
+    if description.content == DngContent::Rendered {
         entries.extend([
             Entry::ascii(50936, "RapiderRaw rendering"),
             Entry::floats(50940, &[0.0, 0.0, 1.0, 1.0]),
@@ -429,6 +490,7 @@ mod tests {
             DEFAULT_BLACK_RENDER_NONE.to_le_bytes().to_vec()
         );
         assert_eq!(text(&tags, 50708), "RapiderRaw");
+        assert!(is_export_dng(&rendered_dng(None)));
     }
 
     #[test]
@@ -445,7 +507,8 @@ mod tests {
                 make: "",
                 model: "",
                 baseline_exposure: 0.0,
-                rendered: false,
+                content: DngContent::Merge,
+                as_shot_neutral: DngDescription::NEUTRAL,
                 metadata: None,
             },
         )
@@ -453,6 +516,8 @@ mod tests {
         let tags = main_tags(&bytes);
         assert!(!tags.contains_key(&50940) && !tags.contains_key(&51110));
         assert_eq!(text(&tags, 50708), "RapidRAW Merge");
+        assert_eq!(text(&tags, 305), MERGE_SOFTWARE);
+        assert!(!is_export_dng(&bytes));
     }
 
     #[test]

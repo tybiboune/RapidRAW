@@ -248,7 +248,15 @@ pub fn develop_raw_image(
         file_bytes,
     );
 
-    let camera_to_working = CameraToWorking::new(&raw_image);
+    let mut camera_to_working = CameraToWorking::new(&raw_image);
+    // A DNG exported here holds colours already inside the working space (see merge::dng): they are
+    // taken as they are, without the gamut compression a camera's colours get
+    if !matches!(raw_image.photometric, RawPhotometricInterpretation::Cfa(_))
+        && let Some(camera_to_working) = camera_to_working.as_mut()
+        && crate::merge::dng::is_export_dng(file_bytes)
+    {
+        camera_to_working.compression = [None; 3];
+    }
     let cfa_balance = camera_to_working
         .is_some()
         .then(|| cfa_white_balance(&raw_image))

@@ -2,7 +2,7 @@ use crate::app::settings::AppSettings;
 use crate::decode::baseline_exposure::BaselineOptions;
 use crate::decode::formats::is_raw_file;
 use crate::library::sidecars::parse_virtual_path;
-use crate::merge::dng::{DngDescription, encode_linear_dng};
+use crate::merge::dng::{DngContent, DngDescription, encode_linear_dng};
 use crate::merge::panorama::projection::Projection;
 use crate::merge::raster::Raster;
 use crate::metadata::exif_processing::{read_exif_data_from_bytes, read_rrexif_sidecar};
@@ -214,7 +214,8 @@ pub fn save_output(output: MergeOutput) -> Result<String, String> {
                 make: &make,
                 model: &model,
                 baseline_exposure: exposure,
-                rendered: false,
+                content: DngContent::Merge,
+                as_shot_neutral: DngDescription::NEUTRAL,
                 metadata: None,
             };
             (encode_linear_dng(&output.image, &description)?, "dng")

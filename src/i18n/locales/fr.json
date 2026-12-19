@@ -1271,6 +1271,11 @@
     },
     "file": {
       "colorSpace": "Espace colorimétrique",
+      "dngContent": "Contenu du DNG",
+      "dngContentRendered": "Tout intégré",
+      "dngContentRenderedHint": "La photo finie en DNG linéaire. Lightroom l’affiche comme ici.",
+      "dngContentRepairs": "Réparations + sidecar RapiderRaw",
+      "dngContentRepairsHint": "Débruitage IA, réduction de flou de bougé, renouvellement de la peau et corrections au pinceau sont intégrés au DNG ; les autres réglages vont dans son sidecar RapiderRaw et restent modifiables. Pas pour les sources JPEG ou TIFF.",
       "dpi": "PPP",
       "hdr": "Sortie HDR",
       "hdrHeadroom": "Marge HDR",

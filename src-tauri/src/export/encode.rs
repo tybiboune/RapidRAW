@@ -1,6 +1,6 @@
 use crate::export::gain_map;
 use crate::export::settings::{ExportSettings, HdrOutput, TiffBitDepth};
-use crate::merge::dng::{DngDescription, encode_linear_dng};
+use crate::merge::dng::{DngContent, DngDescription, encode_linear_dng};
 use crate::merge::raster::Raster;
 use crate::metadata::tiff_metadata::{TiffSamples, encode_tiff_with_metadata};
 use crate::metadata::{exif_processing, export_metadata};
@@ -368,7 +368,8 @@ pub fn encode_rendered_dng(
             make: "",
             model: "",
             baseline_exposure: 0.0,
-            rendered: true,
+            content: DngContent::Rendered,
+            as_shot_neutral: DngDescription::NEUTRAL,
             metadata,
         },
     )

@@ -45,6 +45,11 @@ export const isUniqueFilenameTemplate = (template: string): boolean =>
 
 export type TiffBitDepth = 8 | 16;
 
+export enum DngContent {
+  Rendered = 'rendered',
+  Repairs = 'repairs',
+}
+
 export enum ExportColorSpace {
   Srgb = 'srgb',
   DisplayP3 = 'displayP3',
@@ -88,6 +93,7 @@ export interface ExportSettings {
   filenameTemplate: string | null;
   jpegQuality: number;
   tiffBitDepth: TiffBitDepth;
+  dngContent?: DngContent;
   colorSpace: ExportColorSpace;
   hdr: boolean;
   hdrHeadroom: number;
@@ -205,6 +211,7 @@ export interface ExportPreset {
   fileFormat: string;
   jpegQuality: number;
   tiffBitDepth?: TiffBitDepth;
+  dngContent?: DngContent;
   colorSpace?: ExportColorSpace;
   hdr?: boolean;
   hdrHeadroom?: number;

@@ -71,7 +71,7 @@ pub fn is_enabled(adjustments: &serde_json::Value) -> bool {
     enlarges(adjustments) || superfocus(adjustments)
 }
 
-fn enlarges(adjustments: &serde_json::Value) -> bool {
+pub(crate) fn enlarges(adjustments: &serde_json::Value) -> bool {
     is_effect_enabled(adjustments, "superResolution", "aiUpscaleEnabled")
 }
 

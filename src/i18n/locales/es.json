@@ -1271,6 +1271,11 @@
     },
     "file": {
       "colorSpace": "Espacio de color",
+      "dngContent": "DNG content",
+      "dngContentRendered": "Everything baked",
+      "dngContentRenderedHint": "The finished photo as a linear DNG. Lightroom shows it as it looks here.",
+      "dngContentRepairs": "Repairs + RapiderRaw sidecar",
+      "dngContentRepairsHint": "AI denoise, shake reduction, skin renewal and healing are done in the DNG; the other edits go in its RapiderRaw sidecar and stay editable. Not for JPEG or TIFF sources.",
       "dpi": "PPP",
       "hdr": "Salida HDR",
       "hdrHeadroom": "Margen HDR",

@@ -10,6 +10,7 @@ import {
   ExportPreset,
   LAST_USED_PRESET_ID,
   TiffBitDepth,
+  DngContent,
 } from '../types/export';
 import { AppSettings } from '../types/settings';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -46,6 +47,7 @@ export function useExportSettings() {
   const [fileFormat, setFileFormat] = useState('jpeg');
   const [jpegQuality, setJpegQuality] = useState(90);
   const [tiffBitDepth, setTiffBitDepth] = useState<TiffBitDepth>(16);
+  const [dngContent, setDngContent] = useState<DngContent>(DngContent.Rendered);
   const [colorSpace, setColorSpace] = useState<ExportColorSpace>(ExportColorSpace.Srgb);
   const [hdr, setHdr] = useState(false);
   const [hdrHeadroom, setHdrHeadroom] = useState(DEFAULT_HDR_HEADROOM);
@@ -81,6 +83,7 @@ export function useExportSettings() {
     setFileFormat(preset.fileFormat);
     setJpegQuality(preset.jpegQuality);
     setTiffBitDepth(preset.tiffBitDepth ?? 16);
+    setDngContent(preset.dngContent ?? DngContent.Rendered);
     setColorSpace(preset.colorSpace ?? ExportColorSpace.Srgb);
     setHdr(preset.hdr ?? false);
     setHdrHeadroom(preset.hdrHeadroom ?? DEFAULT_HDR_HEADROOM);
@@ -118,6 +121,7 @@ export function useExportSettings() {
       fileFormat,
       jpegQuality,
       tiffBitDepth,
+      dngContent,
       colorSpace,
       hdr,
       hdrHeadroom,
@@ -153,6 +157,7 @@ export function useExportSettings() {
       fileFormat,
       jpegQuality,
       tiffBitDepth,
+      dngContent,
       colorSpace,
       hdr,
       hdrHeadroom,
@@ -208,6 +213,8 @@ export function useExportSettings() {
     setJpegQuality,
     tiffBitDepth,
     setTiffBitDepth,
+    dngContent,
+    setDngContent,
     colorSpace,
     setColorSpace,
     hdr,

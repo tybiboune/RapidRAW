@@ -255,7 +255,7 @@ fn kind_of(patch: &Value) -> Option<Kind> {
         .find_map(|sub| sub["type"].as_str().and_then(Kind::of))
 }
 
-fn renders(patch: &Value) -> bool {
+pub(crate) fn renders(patch: &Value) -> bool {
     kind_of(patch).is_some()
         || patch["patchData"]["color"]
             .as_str()

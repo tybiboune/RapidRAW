@@ -196,12 +196,23 @@ fn decode_base_image(
     cancel_token: Option<(Arc<AtomicUsize>, usize)>,
 ) -> Result<(DynamicImage, Option<Capture>)> {
     let highlight_compression = settings.raw_highlight_compression.unwrap_or(2.5);
-    let color_nr_amount = settings
-        .raw_preprocessing_color_nr
-        .unwrap_or(0.5)
-        .clamp(0.0, 1.0);
+    // A DNG exported here went through the raw develop when it was made: its colour noise, hot pixels
+    // and capture sharpening are not done a second time.
+    let developed_here = parse_virtual_path(path_for_ext_check)
+        .0
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("dng"))
+        && crate::merge::dng::is_export_dng(bytes);
+    let color_nr_amount = if developed_here {
+        0.0
+    } else {
+        settings
+            .raw_preprocessing_color_nr
+            .unwrap_or(0.5)
+            .clamp(0.0, 1.0)
+    };
     let apply_to_non_raws = settings.apply_preprocessing_to_non_raws.unwrap_or(false);
-    let remove_hot_pixels = settings.remove_hot_pixels.unwrap_or(true);
+    let remove_hot_pixels = !developed_here && settings.remove_hot_pixels.unwrap_or(true);
 
     if is_video_file(path_for_ext_check) {
         return crate::video::poster_frame(Path::new(path_for_ext_check), None)
@@ -291,7 +302,7 @@ fn decode_base_image(
         }) {
             Ok(Ok((image, capture))) => {
                 record_embedded_preview(false);
-                Ok((image, Some(capture)))
+                Ok((image, (!developed_here).then_some(capture)))
             }
             Ok(Err(e)) => {
                 let classified = classify_raw_develop_error(path_for_ext_check, e);

@@ -1,6 +1,8 @@
 use crate::app::state::AppState;
 use crate::decode::formats::is_supported_media_file;
-use crate::export::settings::{ConflictAction, OriginalExportOptions, TiffBitDepth};
+use crate::export::settings::{
+    ConflictAction, DngExportContent, OriginalExportOptions, TiffBitDepth,
+};
 use crate::render::color_space::OutputColorSpace;
 use serde::{Deserialize, Serialize};
 use std::cell::LazyCell;
@@ -35,6 +37,7 @@ pub struct HeadlessExportSession {
     pub adjustments_override: Option<String>,
     pub export_original: Option<OriginalExportOptions>,
     pub on_conflict: Option<ConflictAction>,
+    pub dng_content: DngExportContent,
 }
 
 #[derive(Clone, Debug)]
@@ -95,6 +98,7 @@ pub fn parse_launch_args(args: &[String]) -> LaunchRequest {
         let mut original_crop = true;
         let mut original_keep_exposure = false;
         let mut on_conflict = None;
+        let mut dng_content = DngExportContent::default();
 
         if let Some(src) = iter.next()
             && !src.starts_with('-')
@@ -183,6 +187,16 @@ pub fn parse_launch_args(args: &[String]) -> LaunchRequest {
                     hdr_headroom = stops;
                 }
                 "--keep-metadata" => keep_metadata = true,
+                "--dng-content" => match iter.next().map(String::as_str) {
+                    Some("rendered") => dng_content = DngExportContent::Rendered,
+                    Some("repairs") => dng_content = DngExportContent::Repairs,
+                    value => {
+                        return LaunchRequest::InvalidHeadless(format!(
+                            "Invalid --dng-content '{}'; expected rendered or repairs.",
+                            value.unwrap_or_default()
+                        ));
+                    }
+                },
                 "--export-original" => export_original = true,
                 "--original-no-crop" => original_crop = false,
                 "--original-keep-exposure" => original_keep_exposure = true,
@@ -234,6 +248,7 @@ pub fn parse_launch_args(args: &[String]) -> LaunchRequest {
                 keep_exposure: original_keep_exposure,
             }),
             on_conflict,
+            dng_content,
         });
     }
 
