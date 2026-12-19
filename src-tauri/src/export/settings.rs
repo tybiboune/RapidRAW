@@ -90,6 +90,18 @@ pub enum ConflictAction {
     Skip,
 }
 
+/// What an exported DNG holds.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum DngExportContent {
+    /// The finished photo, every edit in its pixels.
+    #[default]
+    Rendered,
+    /// The photo with its repairs done (AI denoise, shake reduction, skin, healing...), its other
+    /// edits in a RapiderRaw sidecar next to it. Photos that are not raw files come out rendered.
+    Repairs,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportSettings {
@@ -127,6 +139,8 @@ pub struct ExportSettings {
     pub on_conflict: Option<ConflictAction>,
     #[serde(default)]
     pub export_original: Option<OriginalExportOptions>,
+    #[serde(default)]
+    pub dng_content: DngExportContent,
 }
 
 fn default_hdr_headroom() -> f32 {

@@ -26,6 +26,7 @@ import {
   FileFormats,
   MAX_EXPORT_DPI,
   TiffBitDepth,
+  DngContent,
   COLOR_SPACE_FILE_FORMATS,
   DEFAULT_HDR_HEADROOM,
   HDR_FILE_FORMATS,
@@ -142,6 +143,13 @@ export default function ExportPanel({
     [t],
   );
 
+  const dngContentOptions = useMemo(
+    () => [
+      { label: t('export.file.dngContentRendered'), value: DngContent.Rendered },
+      { label: t('export.file.dngContentRepairs'), value: DngContent.Repairs },
+    ],
+    [t],
+  );
   const tiffBitDepthOptions = useMemo(
     () => [
       { label: t('export.file.tiffBitDepth8'), value: '8' },
@@ -167,6 +175,8 @@ export default function ExportPanel({
     setJpegQuality,
     tiffBitDepth,
     setTiffBitDepth,
+    dngContent,
+    setDngContent,
     colorSpace,
     setColorSpace,
     hdr,
@@ -229,6 +239,7 @@ export default function ExportPanel({
     onConflict,
     setOnConflict,
   } = useExportSettings();
+  const isDngRepairs = fileFormat === FileFormats.Dng && dngContent === DngContent.Repairs;
 
   const adjustmentsRef = useRef(useEditorStore.getState().adjustments);
 
@@ -364,6 +375,7 @@ export default function ExportPanel({
       filenameTemplate,
       jpegQuality,
       tiffBitDepth,
+      dngContent,
       colorSpace,
       hdr,
       hdrHeadroom,
@@ -412,6 +424,7 @@ export default function ExportPanel({
     fileFormat,
     jpegQuality,
     tiffBitDepth,
+    dngContent,
     colorSpace,
     hdr,
     hdrHeadroom,
@@ -533,6 +546,7 @@ export default function ExportPanel({
       filenameTemplate,
       jpegQuality,
       tiffBitDepth,
+      dngContent,
       colorSpace,
       hdr,
       hdrHeadroom,
@@ -775,6 +789,23 @@ export default function ExportPanel({
                   />
                 </div>
               )}
+              {fileFormat === FileFormats.Dng && (
+                <div className={isExporting ? 'opacity-50 pointer-events-none' : ''}>
+                  <Text variant={TextVariants.label} className="mb-1">
+                    {t('export.file.dngContent')}
+                  </Text>
+                  <Dropdown
+                    options={dngContentOptions}
+                    value={dngContent}
+                    onChange={(value) => setDngContent(value as DngContent)}
+                    disabled={isExporting}
+                    className="w-full"
+                  />
+                  <Text variant={TextVariants.small} className="mt-1">
+                    {t(isDngRepairs ? 'export.file.dngContentRepairsHint' : 'export.file.dngContentRenderedHint')}
+                  </Text>
+                </div>
+              )}
               {fileFormat === FileFormats.Tiff && (
                 <div className={isExporting ? 'opacity-50 pointer-events-none' : ''}>
                   <Text variant={TextVariants.label} className="mb-1">
@@ -804,7 +835,7 @@ export default function ExportPanel({
               'photos',
             )}
 
-            {fileFormat !== FileFormats.Cube && (
+            {fileFormat !== FileFormats.Cube && !isDngRepairs && (
               <>
                 <PanelSection title={t('export.sections.imageSizing')}>
                   <Switch

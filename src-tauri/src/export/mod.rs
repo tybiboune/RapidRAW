@@ -1,3 +1,4 @@
+pub mod dng_repairs;
 pub mod encode;
 pub mod gain_map;
 pub mod geometry;
@@ -38,7 +39,8 @@ use crate::export::original::{
 };
 use crate::export::records::ExportRecords;
 use crate::export::settings::{
-    ConflictAction, ExportAdjustmentsMode, ExportSettings, render_output_precision,
+    ConflictAction, DngExportContent, ExportAdjustmentsMode, ExportSettings,
+    render_output_precision,
 };
 use crate::export::tasks::{
     ExportTaskGuard, ensure_export_not_cancelled, estimate_export_memory, finish_export_task,
@@ -731,6 +733,62 @@ pub(crate) async fn export_images_impl(
                         )?;
                     }
 
+                    if extension == "dng"
+                        && export_settings.dng_content == DngExportContent::Repairs
+                        && dng_repairs::applies_to(&source_path_str, &js_adjustments)
+                    {
+                        let metadata = export_settings
+                            .keep_metadata
+                            .then(|| {
+                                crate::metadata::export_metadata::collect_metadata_from_source(
+                                    &source_path_str,
+                                    export_settings.strip_gps,
+                                    None,
+                                    false,
+                                )
+                            })
+                            .flatten();
+                        let bytes = dng_repairs::encode_repairs_dng(
+                            &context_clone,
+                            &source_image,
+                            source_image_path,
+                            &js_adjustments,
+                            &settings,
+                            metadata.as_ref(),
+                        )?;
+                        drop(source_image);
+                        ensure_export_not_cancelled(&cancellation_token_clone)?;
+                        if let Some(parent) = output_path.parent() {
+                            std::fs::create_dir_all(parent).map_err(|e| {
+                                format!("Failed to create folder '{}': {}", parent.display(), e)
+                            })?;
+                        }
+                        std::fs::write(&output_path, bytes).map_err(|e| {
+                            format!("Failed to write file to '{}': {}", output_path.display(), e)
+                        })?;
+                        let (_, dng_sidecar) = parse_virtual_path(&output_path.to_string_lossy());
+                        let rest = dng_repairs::sidecar_adjustments(&js_adjustments);
+                        crate::metadata::sidecar::update_sidecar(
+                            &dng_sidecar,
+                            &output_path,
+                            |metadata| {
+                                metadata.adjustments = rest;
+                                metadata.meta = sidecar.meta.clone();
+                            },
+                        )
+                        .map_err(|e| {
+                            format!(
+                                "Failed to write the sidecar '{}': {}",
+                                dng_sidecar.display(),
+                                e
+                            )
+                        })?;
+                        if export_settings.preserve_timestamps {
+                            set_timestamps_from_exif(Path::new(&source_path_str), &output_path);
+                        }
+                        return ensure_export_not_cancelled(&cancellation_token_clone);
+                    }
+
                     let cached_base = loaded_image.as_ref().and_then(|loaded_image| {
                         cached_base_image(&state, &loaded_image.image, &js_adjustments)
                     });
@@ -1106,6 +1164,7 @@ pub async fn run_headless_export(
         dpi: None,
         on_conflict: session.on_conflict,
         export_original: session.export_original,
+        dng_content: session.dng_content,
     };
 
     let mut custom_adjustments = None;

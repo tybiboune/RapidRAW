@@ -270,6 +270,7 @@ async fn render_tiff(
         dpi: None,
         on_conflict: None,
         export_original: None,
+        dng_content: Default::default(),
     };
     export_images_and_wait(
         vec![path.clone()],

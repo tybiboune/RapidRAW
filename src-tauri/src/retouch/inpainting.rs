@@ -48,7 +48,7 @@ fn adjustments_before_patch(patch_id: &str, current_adjustments: &Value) -> Valu
     adjustments
 }
 
-fn retouched_base(
+pub(crate) fn retouched_base(
     context: &GpuContext,
     base: &DynamicImage,
     path: &str,
