@@ -49,6 +49,7 @@ where
                 let (step, idle) = last_step();
                 if idle >= limit {
                     log::error!("{what} given up, idle for {idle:?} (last step: {step})");
+                    crate::app::logging::send_failure_log();
                     return Err(format!(
                         "no progress for {} seconds (last step: {step}). Restart the app, \
                          and turn off GPU Acceleration if it happens again.",

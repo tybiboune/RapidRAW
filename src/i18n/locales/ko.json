@@ -2470,6 +2470,10 @@
       "deleteEditsDesc": "라이브러리 폴더의 모든 .rrdata 사이드카를 삭제합니다. 되돌릴 수 없습니다.",
       "libraryAndWorkspace": "라이브러리 및 작업 공간",
       "limit": "한도",
+      "logSave": "저장하고 보내기",
+      "logSending": "GitHub로 로그 보내기",
+      "logSendingDesc": "시작할 때마다, 그리고 오류가 발생하면 비공개 저장소로 전송됩니다. 폴더와 사진 이름이 포함됩니다.",
+      "logToken": "GitHub 토큰",
       "modals": {
         "aiDenoiseMessage": "AI 노이즈 제거 캐시를 지우시겠습니까?\n\nAI 노이즈 제거가 켜진 이미지는 다시 처리해야 하며, 이미지당 몇 분이 걸릴 수 있습니다.",
         "aiMapsMessage": "깊이 및 노멀 맵을 지우시겠습니까?\n\n렌즈 블러, 안개 또는 리라이트를 사용하는 이미지는 다음에 열 때 맵을 다시 생성합니다.",
@@ -2517,6 +2521,8 @@
         "cacheSuccess": "썸네일 캐시가 성공적으로 지워졌습니다.",
         "cleared": "성공적으로 지웠습니다.",
         "layoutResetSuccess": "작업 공간 레이아웃이 기본값으로 초기화되었습니다.",
+        "logSendingOff": "로그 전송이 꺼져 있습니다.",
+        "logSent": "로그를 보냈습니다.",
         "sidecarSuccess": "사이드카 파일 {{count}}개가 성공적으로 삭제되었습니다.",
         "sidecarSuccess_one": "사이드카 파일 {{count}}개가 성공적으로 삭제되었습니다.",
         "sidecarSuccess_other": "사이드카 파일 {{count}}개가 성공적으로 삭제되었습니다."

@@ -2492,6 +2492,10 @@
       "deleteEditsDesc": "Entfernt alle .rrdata-Begleitdateien in deinen Bibliotheksordnern. Kann nicht rückgängig gemacht werden.",
       "libraryAndWorkspace": "Bibliothek & Arbeitsbereich",
       "limit": "Limit",
+      "logSave": "Speichern und senden",
+      "logSending": "Protokoll an GitHub senden",
+      "logSendingDesc": "Wird bei jedem Start und bei Fehlern an ein privates Repository gesendet. Es enthält Ordner- und Fotonamen.",
+      "logToken": "GitHub-Token",
       "modals": {
         "aiDenoiseMessage": "Möchtest du den KI-Entrauschen-Cache wirklich leeren?\n\nBilder mit aktiviertem KI-Entrauschen müssen erneut entrauscht werden, was pro Bild mehrere Minuten dauern kann.",
         "aiMapsMessage": "Möchtest du die Tiefen- und Normal-Maps wirklich leeren?\n\nBilder mit Objektivunschärfe, Nebel oder Neubeleuchtung erstellen ihre Maps beim nächsten Öffnen neu.",
@@ -2539,6 +2543,8 @@
         "cacheSuccess": "Miniaturbild-Cache erfolgreich gelöscht.",
         "cleared": "Erfolgreich geleert.",
         "layoutResetSuccess": "Layout des Arbeitsbereichs auf Standard zurückgesetzt.",
+        "logSendingOff": "Protokollversand ist aus.",
+        "logSent": "Protokoll gesendet.",
         "sidecarSuccess": "{{count}} Filialdateien erfolgreich gelöscht.",
         "sidecarSuccess_one": "{{count}} Filialdatei erfolgreich gelöscht.",
         "sidecarSuccess_other": "{{count}} Filialdateien erfolgreich gelöscht."

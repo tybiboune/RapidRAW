@@ -2437,6 +2437,10 @@
       "deleteEditsDesc": "Kök klasörlerinizdeki tüm .rrdata yan dosyalarını kaldırır. Geri alınamaz.",
       "libraryAndWorkspace": "Kitaplık ve Çalışma Alanı",
       "limit": "Sınır",
+      "logSave": "Kaydet ve gönder",
+      "logSending": "Günlüğü GitHub'a gönder",
+      "logSendingDesc": "Her başlangıçta ve bir hata olduğunda özel bir depoya gönderilir. Klasör ve fotoğraf adlarını içerir.",
+      "logToken": "GitHub belirteci",
       "modals": {
         "aiDenoiseMessage": "Yapay Zekâ Gürültü Giderme önbelleğini temizlemek istediğinizden emin misiniz?\n\nYapay Zekâ Gürültü Giderme etkin görüntülerde gürültü gidermenin yeniden yapılması gerekir; bu işlem görüntü başına birkaç dakika sürebilir.",
         "aiMapsMessage": "Derinlik ve normal haritalarını temizlemek istediğinizden emin misiniz?\n\nLens Bulanıklığı, Sis veya Yeniden Aydınlatma kullanan görüntüler haritalarını bir sonraki açılışta yeniden oluşturur.",
@@ -2484,6 +2488,8 @@
         "cacheSuccess": "Küçük resim önbelleği başarıyla temizlendi.",
         "cleared": "Başarıyla temizlendi.",
         "layoutResetSuccess": "Çalışma alanı düzeni varsayılana sıfırlandı.",
+        "logSendingOff": "Günlük gönderimi kapalı.",
+        "logSent": "Günlük gönderildi.",
         "sidecarSuccess": "{{count}} yan dosya başarıyla silindi.",
         "sidecarSuccess_one": "{{count}} yan dosya başarıyla silindi.",
         "sidecarSuccess_other": "{{count}} yan dosya başarıyla silindi."

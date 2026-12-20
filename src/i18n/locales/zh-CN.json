@@ -2470,6 +2470,10 @@
       "deleteEditsDesc": "删除图库文件夹中的所有 .rrdata 附属文件。此操作无法撤销。",
       "libraryAndWorkspace": "图库与工作区",
       "limit": "上限",
+      "logSave": "保存并发送",
+      "logSending": "将日志发送到 GitHub",
+      "logSendingDesc": "每次启动时和出现故障时发送到私有仓库。日志包含文件夹名和照片名。",
+      "logToken": "GitHub 令牌",
       "modals": {
         "aiDenoiseMessage": "确定要清除 AI 降噪缓存吗？\n\n启用了 AI 降噪的图像需要重新降噪，每张图像可能需要几分钟。",
         "aiMapsMessage": "确定要清除深度与法线贴图吗？\n\n使用镜头模糊、雾效或重新打光的图像会在下次打开时重新生成贴图。",
@@ -2517,6 +2521,8 @@
         "cacheSuccess": "缩略图缓存已成功清除。",
         "cleared": "已成功清除。",
         "layoutResetSuccess": "工作区布局已重置为默认值。",
+        "logSendingOff": "日志发送已关闭。",
+        "logSent": "日志已发送。",
         "sidecarSuccess": "{{count}} 个附属文件已成功删除。",
         "sidecarSuccess_one": "{{count}} 个附属文件已成功删除。",
         "sidecarSuccess_other": "{{count}} 个附属文件已成功删除。"

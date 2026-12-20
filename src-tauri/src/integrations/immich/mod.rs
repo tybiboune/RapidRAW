@@ -5,7 +5,6 @@ mod files;
 mod media;
 mod registry;
 mod resolve;
-mod secrets;
 mod sync;
 mod thumbnails;
 mod trash;
