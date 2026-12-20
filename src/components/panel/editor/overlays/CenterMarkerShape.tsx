@@ -2,6 +2,7 @@ import { Circle, Group, Line } from 'react-konva';
 import type { KonvaEventObject } from 'konva/lib/Node';
 import { Adjustments } from '../../../../utils/adjustments';
 import type { CenterMarker } from '../../../../store/useEditorStore';
+import { useCanvasHover } from '../../../video/VideoCanvasOverlay';
 
 interface Point {
   x: number;
@@ -87,6 +88,7 @@ export default function CenterMarkerShape({
   onHoverChange,
   onTouchInteraction,
 }: CenterMarkerShapeProps) {
+  const hover = useCanvasHover(onHoverChange, true);
   const px = (screenPx: number) => screenPx / zoomScale;
   const arm = px(10);
   const gap = px(4);
@@ -133,11 +135,11 @@ export default function CenterMarkerShape({
         onDragMove={(e: KonvaEventObject<DragEvent>) => onMove({ x: e.target.x(), y: e.target.y() })}
         onMouseEnter={(e: KonvaEventObject<MouseEvent>) => {
           setCursor(e, 'move');
-          onHoverChange(true);
+          hover(true);
         }}
         onMouseLeave={(e: KonvaEventObject<MouseEvent>) => {
           setCursor(e, '');
-          onHoverChange(false);
+          hover(false);
         }}
       >
         <Circle radius={px(14)} fill="black" opacity={0.01} />

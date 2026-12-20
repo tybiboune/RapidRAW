@@ -1,6 +1,7 @@
 import { Arrow, Circle, Line } from 'react-konva';
 import type { KonvaEventObject } from 'konva/lib/Node';
 import { RelightLight, getRelightLightColor } from '../../../../utils/adjustments';
+import { useCanvasHover } from '../../../video/VideoCanvasOverlay';
 
 interface Point {
   x: number;
@@ -55,6 +56,7 @@ export default function RelightLightShape({
   onHoverChange,
   onTouchInteraction,
 }: RelightLightShapeProps) {
+  const hover = useCanvasHover(onHoverChange, true);
   const { ex, ey } = basis;
   const px = (screenPx: number) => screenPx / zoomScale;
   const unit = Math.hypot(ex.x, ex.y) || 1;
@@ -78,12 +80,12 @@ export default function RelightLightShape({
     onMouseEnter: (e: KonvaEventObject<MouseEvent>) => {
       const stage = e.target.getStage();
       if (stage) stage.container().style.cursor = cursor;
-      onHoverChange(true);
+      hover(true);
     },
     onMouseLeave: (e: KonvaEventObject<MouseEvent>) => {
       const stage = e.target.getStage();
       if (stage) stage.container().style.cursor = '';
-      onHoverChange(false);
+      hover(false);
     },
   });
 
