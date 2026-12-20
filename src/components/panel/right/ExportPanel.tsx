@@ -1075,20 +1075,22 @@ export default function ExportPanel({
                             />
                           </div>
                         )}
-                        {COLOR_SPACE_FILE_FORMATS.includes(fileFormat) && !(hdr && fileFormat === FileFormats.Jxl) && (
-                          <div className={isExporting ? 'opacity-50 pointer-events-none' : ''}>
-                            <Text variant={TextVariants.label} className="mb-1">
-                              {t('export.file.colorSpace')}
-                            </Text>
-                            <Dropdown
-                              options={EXPORT_COLOR_SPACES}
-                              value={colorSpace}
-                              onChange={(value) => setColorSpace(value as ExportColorSpace)}
-                              disabled={isExporting}
-                              className="w-full"
-                            />
-                          </div>
-                        )}
+                        {COLOR_SPACE_FILE_FORMATS.includes(fileFormat) &&
+                          !isDngRepairs &&
+                          !(hdr && fileFormat === FileFormats.Jxl) && (
+                            <div className={isExporting ? 'opacity-50 pointer-events-none' : ''}>
+                              <Text variant={TextVariants.label} className="mb-1">
+                                {t('export.file.colorSpace')}
+                              </Text>
+                              <Dropdown
+                                options={EXPORT_COLOR_SPACES}
+                                value={colorSpace}
+                                onChange={(value) => setColorSpace(value as ExportColorSpace)}
+                                disabled={isExporting}
+                                className="w-full"
+                              />
+                            </div>
+                          )}
                         {!isAndroid && destination !== 'immich' && (
                           <div className={isExporting ? 'opacity-50 pointer-events-none' : ''}>
                             <Text variant={TextVariants.label} className="mb-1">
