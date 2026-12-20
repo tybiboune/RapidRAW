@@ -158,9 +158,7 @@ async fn upload_log(repository: &str, token: &str, log: &[u8]) -> Result<(), Str
     if details["private"] != true {
         return Err(format!("{repository} is not a private repository"));
     }
-    let name = chrono::Local::now()
-        .format("%Y-%m-%d_%H-%M-%S")
-        .to_string();
+    let name = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
     client
         .put(format!("{url}/contents/{name}.log"))
         .bearer_auth(token)

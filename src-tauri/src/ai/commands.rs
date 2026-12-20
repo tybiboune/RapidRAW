@@ -236,8 +236,8 @@ fn cached_esam3_features(
 
     let encoder = models.esam3_image_encoder().map_err(|e| e.to_string())?;
     watch::step("reading the photo with the detector");
-    let mut features = run_esam3_image_encoder(warped_image, &encoder)
-        .map_err(|e| e.to_string())?;
+    let mut features =
+        run_esam3_image_encoder(warped_image, &encoder).map_err(|e| e.to_string())?;
     features.path_hash = cache_key.to_string();
     let features = Arc::new(features);
 
@@ -1614,9 +1614,11 @@ pub async fn generate_ai_skin_retouch(
     path: String,
     app_handle: tauri::AppHandle,
 ) -> Result<AiSkinRetouchMaps, String> {
-    watch::watched("Retouching the skin with AI", watch::STALL_LIMIT, async move {
-        ai_skin_retouch(js_adjustments, path, &app_handle).await
-    })
+    watch::watched(
+        "Retouching the skin with AI",
+        watch::STALL_LIMIT,
+        async move { ai_skin_retouch(js_adjustments, path, &app_handle).await },
+    )
     .await
 }
 
