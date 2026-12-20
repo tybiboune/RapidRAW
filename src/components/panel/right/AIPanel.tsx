@@ -53,11 +53,16 @@ import {
   AI_SUB_MASK_COMPONENT_TYPES,
   NewMaskDropZone,
 } from './Masks';
-import { Mask, MaskType, SubMask, SubMaskMode, ToolType, isRepairTool } from '../../../types/masks';
+import { Mask, MaskType, SubMask, SubMaskMode, ToolType, isRepairTool, isStandaloneMask } from '../../../types/masks';
 import { formatMaskTypeName, getSubMaskName } from '../../../utils/maskNames';
 import { Adjustments, AiPatch } from '../../../utils/adjustments';
 import { OPTION_SEPARATOR } from '../../../types/ui';
-import { countPatchesOfType, createSubMask, initialDrawParameters } from '../../../utils/maskUtils';
+import {
+  countPatchesOfType,
+  createSubMask,
+  initialDrawParameters,
+  isStandaloneContainer,
+} from '../../../utils/maskUtils';
 import Text from '../../ui/Text';
 import PanelHeader from '../../ui/PanelHeader';
 import { TEXT_COLOR_KEYS, TextColors, TextVariants, TextWeights } from '../../../types/typography';
@@ -71,22 +76,6 @@ import { useCloudUsage } from '../../../hooks/useCloudUsage';
 import { useDelayedLoading } from '../../../hooks/useDelayedLoading';
 import ToolTile from '../../ui/ToolTile';
 import { StampControls, useVideoRetouch } from '../../../store/videoIntegration';
-
-const STANDALONE_MASK_TYPES: Mask[] = [
-  Mask.Clone,
-  Mask.Heal,
-  Mask.Liquify,
-  Mask.Retouch,
-  Mask.FaceRestore,
-  Mask.Deblur,
-  Mask.DustRemoval,
-  Mask.WireRemoval,
-];
-
-const isStandaloneMask = (type?: Mask): boolean => Boolean(type && STANDALONE_MASK_TYPES.includes(type));
-
-const isStandaloneContainer = (container?: AiPatch | null): boolean =>
-  Boolean(container?.subMasks?.length === 1 && isStandaloneMask(container.subMasks[0].type));
 
 interface DragData {
   type: 'Container' | 'SubMask' | 'Creation';
@@ -443,6 +432,7 @@ export default function AIPanel() {
   const activePatchContainerId = useEditorStore((s) => s.activeAiPatchContainerId);
   const activeSubMaskId = useEditorStore((s) => s.activeAiSubMaskId);
   const adjustments = useEditorStore((s) => s.adjustments);
+  const areBrushedAreasShown = useEditorStore((s) => s.areBrushedAreasShown);
   const brushSettings = useEditorStore((s) => s.brushSettings);
   const isAIConnectorConnected = useEditorStore((s) => s.isAIConnectorConnected);
   const selectedImage = useEditorStore((s) => s.selectedImage);
@@ -1172,6 +1162,17 @@ export default function AIPanel() {
     >
       <div className="flex flex-col h-full select-none overflow-hidden" onContextMenu={handlePanelContextMenu}>
         <PanelHeader title={t('editor.ai.inpaintingTitle')}>
+          {!stampsOnly && (adjustments.aiPatches || []).some(isStandaloneContainer) && (
+            <button
+              className="p-2 rounded-full hover:bg-surface transition-colors"
+              onClick={() => setEditor({ areBrushedAreasShown: !areBrushedAreasShown })}
+              data-tooltip={t(
+                areBrushedAreasShown ? 'editor.ai.hideBrushedAreasTooltip' : 'editor.ai.showBrushedAreasTooltip',
+              )}
+            >
+              {areBrushedAreasShown ? <Eye size={18} /> : <EyeOff size={18} />}
+            </button>
+          )}
           <button
             className="p-2 rounded-full hover:bg-surface transition-colors"
             onClick={handleResetAllAiEdits}

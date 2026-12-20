@@ -256,6 +256,7 @@ pub fn develop_raw_image(
         && crate::merge::dng::is_export_dng(file_bytes)
     {
         camera_to_working.compression = [None; 3];
+        raw_image.whitelevel.0.fill(1);
     }
     let cfa_balance = camera_to_working
         .is_some()

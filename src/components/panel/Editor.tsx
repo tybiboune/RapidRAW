@@ -64,6 +64,7 @@ import {
 } from '../../store/videoIntegration';
 import ViewerModePill from '../video/ViewerModePill';
 import { staleRepairs, negativeContentKey, useAiMasking } from '../../hooks/useAiMasking';
+import { brushedAreas, isStandaloneContainer } from '../../utils/maskUtils';
 import { useMaskAnchoring } from '../../hooks/useMaskAnchoring';
 import { useEditorActions, withRotation } from '../../hooks/useEditorActions';
 import { clickZoomTarget, interpretWheel, movedBeyondClick } from '../../utils/canvasControls';
@@ -269,6 +270,7 @@ export default function Editor({
   const activeAiPatchContainerId = useEditorStore((s) => s.activeAiPatchContainerId);
   const activeAiSubMaskId = useEditorStore((s) => s.activeAiSubMaskId);
   const isMaskControlHovered = useEditorStore((s) => s.isMaskControlHovered);
+  const areBrushedAreasShown = useEditorStore((s) => s.areBrushedAreasShown);
 
   // Focus peaking draws from the photo's focus map (render/focus_map.rs), and marks nothing until it is
   // there. It is built as soon as peaking is turned on or another photo comes up, and again when the lens
@@ -1772,15 +1774,20 @@ export default function Editor({
 
   const handleLiveMaskPreview = useCallback(
     (maskDef: any) => {
+      const { adjustments: currentAdjustments, areBrushedAreasShown } = useEditorStore.getState();
       let normalizedDef = maskDef;
-      if (maskDef && !maskDef.adjustments) {
+      if (areBrushedAreasShown && isStandaloneContainer(maskDef)) {
+        normalizedDef = brushedAreas(
+          currentAdjustments.aiPatches.map((patch: AiPatch) => (patch.id === maskDef.id ? maskDef : patch)),
+        );
+      } else if (maskDef && !maskDef.adjustments) {
         normalizedDef = {
           ...maskDef,
           adjustments: {},
           opacity: 100,
         };
       }
-      requestMaskOverlay(normalizedDef, useEditorStore.getState().adjustments, true);
+      requestMaskOverlay(normalizedDef, currentAdjustments, true);
     },
     [requestMaskOverlay],
   );
@@ -2113,13 +2120,20 @@ export default function Editor({
     };
   }, [getVisibleImageRect, wgpuBackgroundRef]);
 
+  const aiOverlayDef = useMemo(() => {
+    if (activePanel !== Panel.Ai) return null;
+    const patches: Array<AiPatch> = adjustments.aiPatches || [];
+    const activePatch = patches.find((p) => p.id === activeAiPatchContainerId);
+    return areBrushedAreasShown && (!activePatch || isStandaloneContainer(activePatch))
+      ? brushedAreas(patches)
+      : activePatch;
+  }, [activePanel, activeAiPatchContainerId, adjustments.aiPatches, areBrushedAreasShown]);
+
   const overlayTriggerHash = useMemo(() => {
-    let activeMaskDef = null;
-    if (activePanel === Panel.Masks && activeMaskContainerId) {
-      activeMaskDef = adjustments.masks?.find((c: MaskContainer) => c.id === activeMaskContainerId);
-    } else if (activePanel === Panel.Ai && activeAiPatchContainerId) {
-      activeMaskDef = adjustments.aiPatches?.find((p: AiPatch) => p.id === activeAiPatchContainerId);
-    }
+    const activeMaskDef =
+      activePanel === Panel.Masks
+        ? adjustments.masks?.find((c: MaskContainer) => c.id === activeMaskContainerId)
+        : aiOverlayDef;
 
     if (!activeMaskDef) return null;
 
@@ -2186,7 +2200,7 @@ export default function Editor({
   }, [
     activePanel,
     activeMaskContainerId,
-    activeAiPatchContainerId,
+    aiOverlayDef,
     adjustments,
     imageRenderSize.width,
     imageRenderSize.height,
@@ -2205,15 +2219,12 @@ export default function Editor({
           adjustments: {},
         };
       }
-    } else if (activePanel === Panel.Ai && activeAiPatchContainerId) {
-      const activePatch = adjustments.aiPatches?.find((p: AiPatch) => p.id === activeAiPatchContainerId);
-      if (activePatch) {
-        maskDefForOverlay = {
-          ...activePatch,
-          adjustments: {},
-          opacity: 100,
-        };
-      }
+    } else if (aiOverlayDef) {
+      maskDefForOverlay = {
+        ...aiOverlayDef,
+        adjustments: {},
+        opacity: 100,
+      };
     }
 
     requestMaskOverlay(isVideoPlaying ? null : maskDefForOverlay, useEditorStore.getState().adjustments);

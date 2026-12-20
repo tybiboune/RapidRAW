@@ -72,6 +72,7 @@ export const COLOR_SPACE_FILE_FORMATS: Array<string> = [
   FileFormats.Tiff,
   FileFormats.Webp,
   FileFormats.Jxl,
+  FileFormats.Dng,
 ];
 
 export const HDR_FILE_FORMATS: Array<string> = [FileFormats.Jpeg, FileFormats.Jxl];

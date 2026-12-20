@@ -4,8 +4,9 @@ use crate::merge::dng::{DngContent, DngDescription, encode_linear_dng};
 use crate::merge::raster::Raster;
 use crate::metadata::tiff_metadata::{TiffSamples, encode_tiff_with_metadata};
 use crate::metadata::{exif_processing, export_metadata};
-use crate::render::color_space::OutputColorSpace;
+use crate::render::color_space::{OutputColorSpace, WORKING};
 use crate::render::hdr::REFERENCE_WHITE_NITS;
+use glam::Vec3;
 use image::codecs::jpeg::{JpegEncoder, PixelDensity};
 use image::codecs::png::PngEncoder;
 use image::{DynamicImage, GenericImageView, ImageEncoder};
@@ -327,35 +328,35 @@ pub fn encode_image_to_bytes(
                 .write_to(&mut cursor, image::ImageFormat::Avif)
                 .map_err(|e| e.to_string())?;
         }
-        "dng" => return encode_rendered_dng(image, tiff_metadata),
+        "dng" => return encode_rendered_dng(image, color_space, tiff_metadata),
         _ => return Err(format!("Unsupported file format: {}", output_format)),
     };
     Ok(image_bytes)
 }
 
-/// The finished photo as a linear DNG: the render (Rec. 2020 with its tone curve) taken back
-/// to linear light, so a raw developer opens it like a raw file yet shows it as rendered here.
+/// The finished photo as a linear DNG: the render (in `color_space` with its tone curve) taken back
+/// to working-space linear light, so a raw developer opens it like a raw file yet shows it as
+/// rendered here.
 pub fn encode_rendered_dng(
     image: &DynamicImage,
+    color_space: OutputColorSpace,
     metadata: Option<&little_exif::metadata::Metadata>,
 ) -> Result<Vec<u8>, String> {
-    let curve = OutputColorSpace::Rec2020.curve();
-    let rgb = image.as_rgb32f().map_or_else(
-        || std::borrow::Cow::Owned(image.to_rgb32f()),
-        std::borrow::Cow::Borrowed,
-    );
+    let curve = color_space.curve();
+    let to_working = color_space.rgb().to(WORKING).as_mat3();
+    let rgb = image.to_rgb32f();
     let (width, height) = rgb.dimensions();
-    let data = rgb
-        .as_raw()
-        .par_iter()
-        .map(|&v| {
+    let mut data = rgb.into_raw();
+    data.par_chunks_exact_mut(3).for_each(|pixel| {
+        let linear = [pixel[0], pixel[1], pixel[2]].map(|v| {
             curve.decode(if v.is_finite() {
                 v.clamp(0.0, 1.0)
             } else {
                 0.0
             })
-        })
-        .collect();
+        });
+        pixel.copy_from_slice(&(to_working * Vec3::from_array(linear)).to_array());
+    });
     let raster = Raster {
         width: width as usize,
         height: height as usize,

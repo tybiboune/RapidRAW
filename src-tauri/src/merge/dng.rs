@@ -19,6 +19,9 @@ const LINEAR_RAW: u16 = 34892;
 const ILLUMINANT_D65: u16 = 21;
 const RATIONAL_DENOMINATOR: i32 = 1_000_000;
 const DEFAULT_BLACK_RENDER_NONE: u32 = 1;
+const RENDERED_PROFILE: &str = "RapiderRaw rendering";
+const RENDERED_HEADROOM: u32 = 2;
+const RENDERED_CURVE_STEPS: u32 = 128;
 const EXIF_IFD: u16 = 34665;
 const GPS_IFD: u16 = 34853;
 const MAKE: u16 = 271;
@@ -37,8 +40,9 @@ const FLOAT: u16 = 11;
 pub enum DngContent {
     /// Scene light from a merge, for the raw developer to render as it would a raw.
     Merge,
-    /// The finished photo of an export: raw developers are told to add no tone curve and no black
-    /// clipping of their own, so Lightroom or Camera Raw shows it as RapiderRaw rendered it.
+    /// The finished photo of an export: raw developers are told to add no tone curve, black
+    /// clipping, highlight rolloff, sharpening or noise reduction of their own, so Lightroom or
+    /// Camera Raw shows it as RapiderRaw rendered it.
     Rendered,
     /// The photo of an export as it stands before the adjustments, with its repairs (AI denoise,
     /// shake reduction, healing...) done; its adjustments go in a RapiderRaw sidecar next to it.
@@ -252,6 +256,21 @@ fn xyz_to_working() -> Vec<f64> {
         .collect()
 }
 
+fn rendered_curve() -> Vec<f32> {
+    (0..=RENDERED_CURVE_STEPS)
+        .flat_map(|step| {
+            let input = step as f32 / RENDERED_CURVE_STEPS as f32;
+            [input, (input * RENDERED_HEADROOM as f32).min(1.0)]
+        })
+        .collect()
+}
+
+fn rendered_xmp() -> String {
+    format!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Version="15.4" crs:ProcessVersion="11.0" crs:WhiteBalance="As Shot" crs:Sharpness="0" crs:LuminanceSmoothing="0" crs:ColorNoiseReduction="0" crs:LensProfileEnable="0" crs:CameraProfile="{RENDERED_PROFILE}" crs:HasSettings="True"/></rdf:RDF></x:xmpmeta>"#
+    )
+}
+
 fn exif_entries(metadata: &Metadata, group: ExifTagGroup) -> Vec<Entry> {
     tags_of_group(metadata, group)
         .filter_map(Entry::exif)
@@ -341,13 +360,11 @@ pub fn encode_linear_dng(raster: &Raster, description: &DngDescription) -> Resul
         "" => exif_text(metadata, MODEL).unwrap_or_default(),
         model => model.to_string(),
     };
-    let unique_model = format!("{} {}", make, model);
     let merge = description.content == DngContent::Merge;
-    let unique_model = match unique_model.trim() {
-        "" if merge => "RapidRAW Merge",
-        "" => "RapiderRaw",
-        name => name,
-    };
+    let rendered = description.content == DngContent::Rendered;
+    let white_level = if rendered { RENDERED_HEADROOM } else { 1 };
+    let headroom_stops = f64::from(white_level).log2();
+    let baseline_exposure = f64::from(description.baseline_exposure) + headroom_stops;
     let mut entries = vec![
         Entry::longs(254, &[0]),
         Entry::longs(256, &[raster.width as u32]),
@@ -376,17 +393,26 @@ pub fn encode_linear_dng(raster: &Raster, description: &DngDescription) -> Resul
         Entry::shorts(339, &[3; CHANNELS]),
         Entry::bytes(50706, &[1, 4, 0, 0]),
         Entry::bytes(50707, &[1, 4, 0, 0]),
-        Entry::ascii(50708, unique_model),
-        Entry::longs(50717, &[1; CHANNELS]),
+        Entry::ascii(
+            50708,
+            if merge {
+                "RapidRAW Merge"
+            } else {
+                EXPORT_SOFTWARE
+            },
+        ),
+        Entry::longs(50717, &[white_level; CHANNELS]),
         Entry::signed_rationals(50721, &color_matrix(description.content)),
         Entry::rationals(50728, &description.as_shot_neutral),
-        Entry::signed_rationals(50730, &[description.baseline_exposure as f64]),
+        Entry::signed_rationals(50730, &[baseline_exposure]),
         Entry::shorts(50778, &[ILLUMINANT_D65]),
     ];
-    if description.content == DngContent::Rendered {
+    if rendered {
         entries.extend([
-            Entry::ascii(50936, "RapiderRaw rendering"),
-            Entry::floats(50940, &[0.0, 0.0, 1.0, 1.0]),
+            Entry::bytes(700, rendered_xmp().as_bytes()),
+            Entry::ascii(50936, RENDERED_PROFILE),
+            Entry::floats(50940, &rendered_curve()),
+            Entry::signed_rationals(51109, &[-headroom_stops]),
             Entry::longs(51110, &[DEFAULT_BLACK_RENDER_NONE]),
         ]);
     }
@@ -408,7 +434,7 @@ pub fn encode_linear_dng(raster: &Raster, description: &DngDescription) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::color_space::{OutputColorSpace, REC2020};
+    use crate::render::color_space::OutputColorSpace;
     use image::{DynamicImage, Rgb32FImage};
     use little_exif::exif_tag::ExifTag;
     use little_exif::filetype::FileExtension;
@@ -466,14 +492,12 @@ mod tests {
 
     fn rendered_dng(metadata: Option<&Metadata>) -> Vec<u8> {
         let grey = Rgb32FImage::from_pixel(300, 200, image::Rgb([ENCODED_GREY; 3]));
-        crate::export::encode::encode_rendered_dng(&DynamicImage::ImageRgb32F(grey), metadata)
-            .expect("the DNG encodes")
-    }
-
-    #[test]
-    fn the_working_space_is_the_space_exports_render_dngs_in() {
-        assert_eq!(WORKING, REC2020);
-        assert_eq!(OutputColorSpace::Rec2020.rgb(), WORKING);
+        crate::export::encode::encode_rendered_dng(
+            &DynamicImage::ImageRgb32F(grey),
+            OutputColorSpace::Rec2020,
+            metadata,
+        )
+        .expect("the DNG encodes")
     }
 
     #[test]
@@ -484,7 +508,7 @@ mod tests {
             .chunks(4)
             .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
             .collect();
-        assert_eq!((tags[&50940].0, curve), (FLOAT, vec![0.0, 0.0, 1.0, 1.0]));
+        assert_eq!((tags[&50940].0, curve), (FLOAT, rendered_curve()));
         assert_eq!(
             tags[&51110].1,
             DEFAULT_BLACK_RENDER_NONE.to_le_bytes().to_vec()
@@ -526,7 +550,7 @@ mod tests {
         let bytes = rendered_dng(Some(&metadata));
         let tags = main_tags(&bytes);
         assert_eq!(text(&tags, MAKE), "NIKON CORPORATION");
-        assert_eq!(text(&tags, 50708), "NIKON CORPORATION NIKON Z 8");
+        assert_eq!(text(&tags, 50708), "RapiderRaw");
         assert_eq!(tags[&274].1, 1u16.to_le_bytes().to_vec());
         assert!(tags.contains_key(&EXIF_IFD));
 

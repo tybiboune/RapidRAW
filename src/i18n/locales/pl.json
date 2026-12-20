@@ -754,6 +754,7 @@
       "generatingDepthMap": "Obliczanie mapy głębi AI...",
       "generatingNormalMap": "Obliczanie mapy normalnych AI...",
       "generativeEditTitle": "Edycja generatywna",
+      "hideBrushedAreasTooltip": "Ukryj zamalowane obszary",
       "inpaintingTitle": "Inpainting",
       "liquify": {
         "mode": "Tryb Skraplania",
@@ -850,6 +851,7 @@
         "selectionPropertiesTitle": "Właściwości zaznaczenia",
         "useBasicInpaint": "Użyj podstawowego inpaintingu"
       },
+      "showBrushedAreasTooltip": "Pokaż zamalowane obszary",
       "touchUpTitle": "Poprawki",
       "upscaling": "Trwa RapidRes..."
     },

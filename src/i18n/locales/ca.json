@@ -712,6 +712,7 @@
       "generatingDepthMap": "S'està calculant el mapa de profunditat d'IA...",
       "generatingNormalMap": "Calculant el mapa de normals IA...",
       "generativeEditTitle": "Edició generativa",
+      "hideBrushedAreasTooltip": "Ocultar zones pintades",
       "inpaintingTitle": "Inpainting",
       "liquify": {
         "mode": "Mode Liquar",
@@ -798,6 +799,7 @@
         "selectionPropertiesTitle": "Propietats de selecció",
         "useBasicInpaint": "Utilitzar inpainting bàsic"
       },
+      "showBrushedAreasTooltip": "Mostrar zones pintades",
       "touchUpTitle": "Retocs",
       "upscaling": "Executant RapidRes..."
     },

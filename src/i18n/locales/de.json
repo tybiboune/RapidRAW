@@ -670,6 +670,7 @@
       "generatingDepthMap": "KI-Tiefenkarte wird berechnet...",
       "generatingNormalMap": "KI-Normalenkarte wird berechnet...",
       "generativeEditTitle": "Generative Bearbeitung",
+      "hideBrushedAreasTooltip": "Gemalte Bereiche ausblenden",
       "inpaintingTitle": "Reparieren",
       "liquify": {
         "mode": "Verflüssigen-Modus",
@@ -746,6 +747,7 @@
         "selectionPropertiesTitle": "Auswahleigenschaften",
         "useBasicInpaint": "Einfaches Reparieren verwenden"
       },
+      "showBrushedAreasTooltip": "Gemalte Bereiche anzeigen",
       "touchUpTitle": "Ausbessern",
       "upscaling": "RapidRes läuft..."
     },

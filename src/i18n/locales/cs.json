@@ -754,6 +754,7 @@
       "generatingDepthMap": "Výpočet hloubkové mapy AI…",
       "generatingNormalMap": "Výpočet AI mapy normál...",
       "generativeEditTitle": "Generativní úprava",
+      "hideBrushedAreasTooltip": "Skrýt malované oblasti",
       "inpaintingTitle": "AI retuš",
       "liquify": {
         "mode": "Režim zkapalnění",
@@ -850,6 +851,7 @@
         "selectionPropertiesTitle": "Vlastnosti výběru",
         "useBasicInpaint": "Použijte základní retuš"
       },
+      "showBrushedAreasTooltip": "Zobrazit malované oblasti",
       "touchUpTitle": "Retuše",
       "upscaling": "Probíhá RapidRes..."
     },

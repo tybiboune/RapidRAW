@@ -601,6 +601,7 @@
       "generatingDepthMap": "Đang tính bản đồ độ sâu AI...",
       "generatingNormalMap": "Đang tính bản đồ bề mặt AI...",
       "generativeEditTitle": "Chỉnh sửa tạo sinh",
+      "hideBrushedAreasTooltip": "Ẩn vùng đã tô",
       "inpaintingTitle": "Lấp vùng",
       "liquify": {
         "mode": "Kiểu hoá lỏng",
@@ -659,6 +660,7 @@
         "selectionPropertiesTitle": "Thuộc tính vùng chọn",
         "useBasicInpaint": "Dùng lấp vùng cơ bản"
       },
+      "showBrushedAreasTooltip": "Hiện vùng đã tô",
       "touchUpTitle": "Chỉnh sửa nhỏ",
       "upscaling": "Đang chạy RapidRes..."
     },

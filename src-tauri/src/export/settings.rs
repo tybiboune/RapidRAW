@@ -167,9 +167,7 @@ impl ExportSettings {
             return OutputColorSpace::Rec2020;
         }
         match output_format.to_lowercase().as_str() {
-            "jpg" | "jpeg" | "png" | "tif" | "tiff" | "webp" | "jxl" => self.color_space,
-            // a DNG keeps the working space's gamut: its pixels are taken back to linear light
-            "dng" => OutputColorSpace::Rec2020,
+            "jpg" | "jpeg" | "png" | "tif" | "tiff" | "webp" | "jxl" | "dng" => self.color_space,
             _ => OutputColorSpace::Srgb,
         }
     }

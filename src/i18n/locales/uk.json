@@ -754,6 +754,7 @@
       "generatingDepthMap": "Обчислення карти глибини ШІ...",
       "generatingNormalMap": "Обчислення карти нормалей ШІ...",
       "generativeEditTitle": "Генеративна правка",
+      "hideBrushedAreasTooltip": "Приховати зафарбовані області",
       "inpaintingTitle": "Домальовування",
       "liquify": {
         "mode": "Режим пластики",
@@ -850,6 +851,7 @@
         "selectionPropertiesTitle": "Властивості виділення",
         "useBasicInpaint": "Використовувати базове домальовування"
       },
+      "showBrushedAreasTooltip": "Показати зафарбовані області",
       "touchUpTitle": "Ретуш",
       "upscaling": "Виконується RapidRes..."
     },

@@ -670,6 +670,7 @@
       "generatingDepthMap": "AI 심도 맵 계산 중...",
       "generatingNormalMap": "AI 노멀 맵 계산 중...",
       "generativeEditTitle": "생성형 편집",
+      "hideBrushedAreasTooltip": "브러시로 칠한 영역 숨기기",
       "inpaintingTitle": "인페인팅",
       "liquify": {
         "mode": "유동화 모드",
@@ -746,6 +747,7 @@
         "selectionPropertiesTitle": "선택 영역 속성",
         "useBasicInpaint": "기본 인페인팅 사용"
       },
+      "showBrushedAreasTooltip": "브러시로 칠한 영역 표시",
       "touchUpTitle": "터치업",
       "upscaling": "RapidRes 실행 중..."
     },

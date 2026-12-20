@@ -670,6 +670,7 @@
       "generatingDepthMap": "正在计算 AI 深度图...",
       "generatingNormalMap": "正在计算 AI 法线贴图...",
       "generativeEditTitle": "生成式编辑",
+      "hideBrushedAreasTooltip": "隐藏涂抹区域",
       "inpaintingTitle": "图像修复",
       "liquify": {
         "mode": "液化模式",
@@ -746,6 +747,7 @@
         "selectionPropertiesTitle": "选区属性",
         "useBasicInpaint": "使用基础图像修复"
       },
+      "showBrushedAreasTooltip": "显示涂抹区域",
       "touchUpTitle": "润色",
       "upscaling": "正在运行 RapidRes..."
     },

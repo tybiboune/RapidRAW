@@ -670,6 +670,7 @@
       "generatingDepthMap": "AI-dieptekaart berekenen...",
       "generatingNormalMap": "AI-normaalkaart berekenen...",
       "generativeEditTitle": "Generatieve bewerking",
+      "hideBrushedAreasTooltip": "Geschilderde gebieden verbergen",
       "inpaintingTitle": "Inpainting",
       "liquify": {
         "mode": "Uitvloeimodus",
@@ -746,6 +747,7 @@
         "selectionPropertiesTitle": "Selectie-eigenschappen",
         "useBasicInpaint": "Basis inpainting gebruiken"
       },
+      "showBrushedAreasTooltip": "Geschilderde gebieden weergeven",
       "touchUpTitle": "Retoucheren",
       "upscaling": "RapidRes wordt uitgevoerd..."
     },

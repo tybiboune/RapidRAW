@@ -712,6 +712,7 @@
       "generatingDepthMap": "A calcular mapa de profundidade IA...",
       "generatingNormalMap": "Calculando mapa de normais IA...",
       "generativeEditTitle": "Edição Generativa",
+      "hideBrushedAreasTooltip": "Ocultar Áreas Pintadas",
       "inpaintingTitle": "Preenchimento",
       "liquify": {
         "mode": "Modo Dissolver",
@@ -798,6 +799,7 @@
         "selectionPropertiesTitle": "Propriedades da Seleção",
         "useBasicInpaint": "Usar preenchimento básico"
       },
+      "showBrushedAreasTooltip": "Mostrar Áreas Pintadas",
       "touchUpTitle": "Retoques",
       "upscaling": "A executar RapidRes..."
     },
