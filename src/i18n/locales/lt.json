@@ -754,6 +754,7 @@
       "generatingDepthMap": "Skaičiuojamas DI gylio žemėlapis...",
       "generatingNormalMap": "Skaičiuojamas DI normalių žemėlapis...",
       "generativeEditTitle": "Generatyvinis redagavimas",
+      "hideBrushedAreasTooltip": "Slėpti nuspalvintas sritis",
       "inpaintingTitle": "Objektų užpildymas (Inpainting)",
       "liquify": {
         "mode": "Plastikos režimas",
@@ -850,6 +851,7 @@
         "selectionPropertiesTitle": "Pasirinkimo savybės",
         "useBasicInpaint": "Naudoti bazinį objektų užpildymą"
       },
+      "showBrushedAreasTooltip": "Rodyti nuspalvintas sritis",
       "touchUpTitle": "Smulkus retušavimas",
       "upscaling": "Vykdomas RapidRes..."
     },

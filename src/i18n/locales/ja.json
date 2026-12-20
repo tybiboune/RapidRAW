@@ -670,6 +670,7 @@
       "generatingDepthMap": "AI深度マップを計算中...",
       "generatingNormalMap": "AI法線マップを計算中...",
       "generativeEditTitle": "生成編集",
+      "hideBrushedAreasTooltip": "ブラシで塗った範囲を非表示",
       "inpaintingTitle": "インペインティング",
       "liquify": {
         "mode": "ゆがみモード",
@@ -746,6 +747,7 @@
         "selectionPropertiesTitle": "選択範囲のプロパティ",
         "useBasicInpaint": "簡易インペインティングを使用"
       },
+      "showBrushedAreasTooltip": "ブラシで塗った範囲を表示",
       "touchUpTitle": "タッチアップ",
       "upscaling": "RapidResを実行中..."
     },

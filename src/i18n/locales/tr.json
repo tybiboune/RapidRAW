@@ -600,6 +600,7 @@
       "generatingDepthMap": "Yapay zekâ derinlik haritası hesaplanıyor...",
       "generatingNormalMap": "Yapay zekâ normal haritası hesaplanıyor...",
       "generativeEditTitle": "Üretken Düzenleme",
+      "hideBrushedAreasTooltip": "Boyanan Alanları Gizle",
       "inpaintingTitle": "Onarım (Inpainting)",
       "liquify": {
         "mode": "Sıvılaştırma Modu",
@@ -658,6 +659,7 @@
         "selectionPropertiesTitle": "Seçim Özellikleri",
         "useBasicInpaint": "Temel Onarımı Kullan"
       },
+      "showBrushedAreasTooltip": "Boyanan Alanları Göster",
       "touchUpTitle": "Rötuş",
       "upscaling": "RapidRes çalışıyor..."
     },

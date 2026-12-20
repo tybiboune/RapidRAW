@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import { Mask, SubMask, SubMaskMode } from '../types/masks';
+import { Mask, SubMask, SubMaskMode, isStandaloneMask } from '../types/masks';
 import { ImageDimensions } from '../hooks/useImageRenderSize';
 import type { Adjustments, AiPatch, Coord, MaskContainer } from './adjustments';
 import { formatMaskTypeName } from './maskNames';
@@ -35,6 +35,23 @@ const ANCHOR_KEYS = [
   'lensModel',
   'guidedPerspective',
 ];
+
+export const isStandaloneContainer = (container?: Pick<AiPatch, 'subMasks'> | null): boolean =>
+  Boolean(container?.subMasks?.length === 1 && isStandaloneMask(container.subMasks[0]?.type));
+
+export const brushedAreas = (patches: Array<AiPatch>) => ({
+  id: 'brushed-areas',
+  name: '',
+  visible: true,
+  invert: false,
+  opacity: 100,
+  adjustments: {},
+  subMasks: patches
+    .filter((patch) => patch.visible && isStandaloneContainer(patch))
+    .flatMap((patch) =>
+      patch.invert ? patch.subMasks.map((subMask) => ({ ...subMask, invert: !subMask.invert })) : patch.subMasks,
+    ),
+});
 
 export const isBitmapSubMask = (subMask: SubMask) => isAiSubMask(subMask) || subMask.type === Mask.QuickEraser;
 

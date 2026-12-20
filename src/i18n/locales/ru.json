@@ -754,6 +754,7 @@
       "generatingDepthMap": "Расчет карты глубины ИИ...",
       "generatingNormalMap": "Вычисление ИИ-карты нормалей...",
       "generativeEditTitle": "Генеративное редактирование",
+      "hideBrushedAreasTooltip": "Скрыть закрашенные области",
       "inpaintingTitle": "Восстановление",
       "liquify": {
         "mode": "Режим пластики",
@@ -850,6 +851,7 @@
         "selectionPropertiesTitle": "Свойства выделения",
         "useBasicInpaint": "Использовать простое восстановление"
       },
+      "showBrushedAreasTooltip": "Показать закрашенные области",
       "touchUpTitle": "Ретушь",
       "upscaling": "Выполняется RapidRes..."
     },

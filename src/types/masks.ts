@@ -32,6 +32,10 @@ const REPAIR_TOOL_TYPES: Array<string> = [Mask.FaceRestore, Mask.Deblur, Mask.Du
 
 export const isRepairTool = (type?: string | null): boolean => !!type && REPAIR_TOOL_TYPES.includes(type);
 
+const STANDALONE_MASK_TYPES: Array<string> = [Mask.Clone, Mask.Heal, Mask.Liquify, Mask.Retouch, ...REPAIR_TOOL_TYPES];
+
+export const isStandaloneMask = (type?: string | null): boolean => !!type && STANDALONE_MASK_TYPES.includes(type);
+
 export enum SubMaskMode {
   Additive = 'additive',
   Subtractive = 'subtractive',

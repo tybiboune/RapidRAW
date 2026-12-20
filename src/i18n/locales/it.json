@@ -712,6 +712,7 @@
       "generatingDepthMap": "Calcolo mappa di profondità IA...",
       "generatingNormalMap": "Calcolo della mappa delle normali IA...",
       "generativeEditTitle": "Modifica generativa",
+      "hideBrushedAreasTooltip": "Nascondi aree dipinte",
       "inpaintingTitle": "Inpainting",
       "liquify": {
         "mode": "Modalità Fluidifica",
@@ -798,6 +799,7 @@
         "selectionPropertiesTitle": "Proprietà Selezione",
         "useBasicInpaint": "Usa inpainting semplice"
       },
+      "showBrushedAreasTooltip": "Mostra aree dipinte",
       "touchUpTitle": "Ritocchi",
       "upscaling": "RapidRes in corso..."
     },

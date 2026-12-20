@@ -220,6 +220,7 @@ export function useAppNavigation({ refs }: AppNavigationProps) {
         activeMaskContainerId: null,
         activeAiPatchContainerId: null,
         activeAiSubMaskId: null,
+        areBrushedAreasShown: false,
         ...canvasToolState(),
         activeRelightLightId: null,
         previewOverride: null,

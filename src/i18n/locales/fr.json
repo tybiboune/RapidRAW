@@ -712,6 +712,7 @@
       "generatingDepthMap": "Calcul de la carte de profondeur IA...",
       "generatingNormalMap": "Calcul de la carte des normales IA...",
       "generativeEditTitle": "Édition générative",
+      "hideBrushedAreasTooltip": "Masquer les zones peintes",
       "inpaintingTitle": "Inpainting",
       "liquify": {
         "mode": "Mode Fluidité",
@@ -798,6 +799,7 @@
         "selectionPropertiesTitle": "Propriétés de sélection",
         "useBasicInpaint": "Utiliser l'inpainting simple"
       },
+      "showBrushedAreasTooltip": "Afficher les zones peintes",
       "touchUpTitle": "Retouches",
       "upscaling": "RapidRes en cours..."
     },

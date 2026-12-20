@@ -654,6 +654,7 @@
       "generatingDepthMap": "Beräknar AI-djupkarta...",
       "generatingNormalMap": "Beräknar AI-normalkarta...",
       "generativeEditTitle": "Generativ redigering",
+      "hideBrushedAreasTooltip": "Dölj målade områden",
       "inpaintingTitle": "Ifyllning",
       "liquify": {
         "mode": "Deformeringsläge",
@@ -720,6 +721,7 @@
         "selectionPropertiesTitle": "Markeringens egenskaper",
         "useBasicInpaint": "Använd enkel ifyllning"
       },
+      "showBrushedAreasTooltip": "Visa målade områden",
       "touchUpTitle": "Retuschering",
       "upscaling": "Kör RapidRes..."
     },

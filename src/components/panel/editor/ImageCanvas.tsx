@@ -1591,6 +1591,7 @@ const ImageCanvas = memo(
     const keyPickerMaskId = useEditorStore((state) => state.keyPickerMaskId);
     // Alt held on one of a mask's own sliders: the mask alone, over a dark picture, even while dragging
     const isMaskAlone = useEditorStore((state) => state.influence?.kind === 'mask');
+    const areBrushedAreasShown = useEditorStore((state) => state.areBrushedAreasShown);
     const activeRelightLightId = useEditorStore((state) => state.activeRelightLightId);
     const activeCenterMarker = useEditorStore((state) => state.activeCenterMarker);
     const isCenterMarkerSectionOpen = useUIStore(
@@ -3761,10 +3762,12 @@ const ImageCanvas = memo(
     const currentActiveSubMaskId = activeAiSubMaskId || activeMaskId;
     // a repair changes the picture only once its stroke has ended and the network has run: until then the
     // brushed area is what is shown of it
-    const isRepairAreaShown =
-      isRepairActive && !isShowingOriginal && (isMaskInteractionActive || !!(activeContainer as AiPatch).isLoading);
+    const isBrushedAreaShown =
+      !isShowingOriginal &&
+      ((isRepairActive && (isMaskInteractionActive || !!(activeContainer as AiPatch).isLoading)) ||
+        (isAiEditing && areBrushedAreasShown && !isSliderDragging));
     const maskOpacity =
-      isMaskAlone || isRepairAreaShown
+      isMaskAlone || isBrushedAreaShown
         ? 1
         : isShowingOriginal || isSliderDragging || isMaskInteractionActive
           ? 0
@@ -3865,7 +3868,7 @@ const ImageCanvas = memo(
                   style={{
                     ...imageBoxStyle,
                     opacity: maskOpacity,
-                    transition: isRepairAreaShown ? 'none' : 'opacity 300ms ease-in-out',
+                    transition: isBrushedAreaShown ? 'none' : 'opacity 300ms ease-in-out',
                     zIndex: 3,
                   }}
                 >

@@ -670,6 +670,7 @@
       "generatingDepthMap": "Calculating AI Depth Map...",
       "generatingNormalMap": "Calculating AI Normal Map...",
       "generativeEditTitle": "Generative Edit",
+      "hideBrushedAreasTooltip": "Hide Brushed Areas",
       "inpaintingTitle": "Inpainting",
       "liquify": {
         "mode": "Liquify Mode",
@@ -746,6 +747,7 @@
         "selectionPropertiesTitle": "Selection Properties",
         "useBasicInpaint": "Use Basic Inpainting"
       },
+      "showBrushedAreasTooltip": "Show Brushed Areas",
       "touchUpTitle": "Touch Up",
       "upscaling": "Running RapidRes..."
     },
