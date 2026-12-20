@@ -1029,10 +1029,10 @@ export default function Editor({
     );
   }, [isMasking, isAiEditing, activeSubMask?.type]);
 
+  const isPinchDisabled = isMaskHovered || isMaskTouchInteracting || isCropping;
+
   const isPanningDisabled =
-    isMaskHovered ||
-    isMaskTouchInteracting ||
-    isCropping ||
+    isPinchDisabled ||
     (isMasking &&
       (activeSubMask?.type === Mask.Brush ||
         activeSubMask?.type === Mask.Flow ||
@@ -1240,7 +1240,7 @@ export default function Editor({
 
       const isMiddleClick = e.pointerType === 'mouse' && e.button === 1;
 
-      if (isPanningDisabled && !isMiddleClick) return;
+      if (isPanningDisabled && !isMiddleClick && (isPinchDisabled || e.pointerType !== 'touch')) return;
 
       if (isMiddleClick) {
         isMiddleMousePanning.current = true;
@@ -1251,6 +1251,7 @@ export default function Editor({
 
       panVelocityHistory.current = [];
       mouseDownPos.current = { x: e.clientX, y: e.clientY };
+      if (e.isPrimary) activePointers.current.clear();
       activePointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
       if (activePointers.current.size === 1) {
@@ -1267,7 +1268,7 @@ export default function Editor({
 
       if (e.pointerType === 'mouse') e.currentTarget.setPointerCapture(e.pointerId);
     },
-    [isPanningDisabled, isBrushActive, isCropping, getEffectiveCrop],
+    [isPanningDisabled, isPinchDisabled, isBrushActive, isCropping, getEffectiveCrop],
   );
 
   useEffect(() => {

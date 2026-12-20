@@ -1,9 +1,10 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, memo, useMemo, type CSSProperties } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import ReactCrop from 'react-image-crop';
 import 'react-image-crop/dist/ReactCrop.css';
 import { Stage, Layer, Ellipse, Line, Transformer, Group, Circle, Rect, Arrow } from 'react-konva';
 import type Konva from 'konva';
+import type { KonvaEventObject } from 'konva/lib/Node';
 import { PercentCrop, Crop } from 'react-image-crop';
 import { Stamp, Bandage, Spline, BrushCleaning, Loader2 } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
@@ -55,7 +56,7 @@ import { useEditorStore, WgpuPhase } from '../../../store/useEditorStore';
 import { SAMPLE_SCREEN_SIZE, sampleRadius, useHslMixerPicker } from '../../../hooks/useHslMixerPicker';
 import { isPanelVisible, usableActivePanel, useUIStore } from '../../../store/useUIStore';
 import CompositionOverlays from './overlays/CompositionOverlays';
-import VideoCanvasOverlay from '../../video/VideoCanvasOverlay';
+import VideoCanvasOverlay, { useCanvasHover } from '../../video/VideoCanvasOverlay';
 import MaskTrackArea from '../../video/MaskTrackArea';
 import CropRotateArea from './overlays/CropRotateArea';
 import { RelightBasis } from './overlays/RelightLightShape';
@@ -63,6 +64,7 @@ import RelightLights from './overlays/RelightLights';
 import CenterMarkerShape, { CENTER_MARKERS } from './overlays/CenterMarkerShape';
 import CloneSourceOverlay from './overlays/CloneSourceOverlay';
 import { ROTATE_RING_PX, rotateCursor } from '../../../utils/rotateCursor';
+import { movedBeyondClick } from '../../../utils/canvasControls';
 import {
   PenMaskShape,
   PlaneEllipseShape,
@@ -172,8 +174,7 @@ interface MaskOverlayProps {
   isToolActive: boolean;
   isSelected: boolean;
   showBrushStrokes?: boolean;
-  onMaskMouseEnter(): void;
-  onMaskMouseLeave(): void;
+  setIsMaskHovered(isHovered: boolean): void;
   onPreviewUpdate?(id: string, subMask: Partial<SubMask>): void;
   onSelect(): void;
   onUpdate(id: string, subMask: Partial<SubMask>): void;
@@ -291,6 +292,45 @@ const interpolateLine = (start: Coord, end: Coord): Array<Coord> => {
     x: start.x + (dx * i) / steps,
     y: start.y + (dy * i) / steps,
   }));
+};
+
+interface PatchMarkerProps {
+  type: Mask;
+  isLoading: boolean;
+  style: CSSProperties;
+  onHoverChange(isHovered: boolean): void;
+  onSelect(): void;
+  setIsMaskHovered(isHovered: boolean): void;
+}
+
+const PatchMarker = ({ type, isLoading, style, onHoverChange, onSelect, setIsMaskHovered }: PatchMarkerProps) => {
+  const hover = useCanvasHover(setIsMaskHovered, true);
+
+  return (
+    <div
+      className="absolute pointer-events-auto flex items-center justify-center cursor-pointer"
+      style={style}
+      onPointerEnter={() => {
+        onHoverChange(true);
+        hover(true);
+      }}
+      onPointerLeave={() => {
+        onHoverChange(false);
+        hover(false);
+      }}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect();
+      }}
+    >
+      <div className="p-1.5 rounded-full shadow-md transition-transform hover:scale-110 bg-surface/70 text-text-primary shadow-black/20">
+        <PatchMarkerIcon type={type} isLoading={isLoading} />
+      </div>
+    </div>
+  );
 };
 
 const PatchMarkerIcon = ({ type, isLoading }: { type: Mask; isLoading: boolean }) => {
@@ -546,8 +586,7 @@ const MaskOverlay = memo(
     isToolActive,
     isSelected,
     showBrushStrokes = true,
-    onMaskMouseEnter,
-    onMaskMouseLeave,
+    setIsMaskHovered,
     onPreviewUpdate,
     onSelect,
     onUpdate,
@@ -571,6 +610,11 @@ const MaskOverlay = memo(
     const pRef = useRef(p);
     const isDragging = useRef(false);
     const shownBox = useEditorStore((state) => state.shownBoxes[subMask.id]);
+    const hover = useCanvasHover(setIsMaskHovered, !isToolActive);
+    const onMaskMouseEnter = useCallback(() => {
+      if (!isToolActive) hover(true);
+    }, [hover, isToolActive]);
+    const onMaskMouseLeave = useCallback(() => hover(false), [hover]);
 
     const dragStartPointer = useRef<Coord | null>(null);
     const dragStartParams = useRef<any>(null);
@@ -1623,6 +1667,7 @@ const ImageCanvas = memo(
     const previewBoxRef = useRef<{ start: Coord; end: Coord } | null>(null);
     const [previewBox, setPreviewBox] = useState<{ start: Coord; end: Coord } | null>(null);
     const activeStrokeIndex = useRef<number | null>(null);
+    const pendingTouchRef = useRef<KonvaEventObject<TouchEvent> | null>(null);
 
     const [isCursorPreviewVisible, setIsCursorPreviewVisible] = useState(false);
     const cursorPreviewPosRef = useRef({ x: 0, y: 0 });
@@ -3546,6 +3591,48 @@ const ImageCanvas = memo(
       effectiveZoomScale,
     ]);
 
+    const handleUpRef = useRef(handleUp);
+    useEffect(() => {
+      handleUpRef.current = handleUp;
+    }, [handleUp]);
+
+    const startPendingTouch = (pending: KonvaEventObject<TouchEvent>) => {
+      pendingTouchRef.current = null;
+      setIsMaskTouchInteracting(true);
+      pending.target.getStage()!.setPointersPositions(pending.evt);
+      flushSync(() => handleStart(pending));
+    };
+
+    const handleTouchStart = (e: KonvaEventObject<TouchEvent>) => {
+      if (!isToolActive && !isWbPickerActive && !isMixerPickerActive && !isRelightPickerActive) {
+        handleStart(e);
+        return;
+      }
+      if (e.evt.cancelable) e.evt.preventDefault();
+      if (isDrawing.current) return;
+      pendingTouchRef.current = e.evt.touches.length === 1 ? e : null;
+    };
+
+    const handleTouchMove = (e: KonvaEventObject<TouchEvent>) => {
+      if (e.evt.touches.length > 1 && !isDrawing.current) {
+        pendingTouchRef.current = null;
+        return;
+      }
+      const pending = pendingTouchRef.current;
+      if (!pending) {
+        handleMove(e);
+        return;
+      }
+      const from = pending.evt.touches[0]!;
+      const to = e.evt.touches[0]!;
+      if (movedBeyondClick({ x: from.clientX, y: from.clientY }, to.clientX, to.clientY)) startPendingTouch(pending);
+    };
+
+    const handleTouchEnd = () => {
+      if (pendingTouchRef.current) startPendingTouch(pendingTouchRef.current);
+      handleUpRef.current();
+    };
+
     const handleMouseEnter = useCallback(() => {
       if (isToolActive) {
         setIsCursorPreviewVisible(true);
@@ -3965,13 +4052,13 @@ const ImageCanvas = memo(
                         height={viewportHeight}
                         onMouseDown={handleStart}
                         onDblClick={isMixerPickerActive ? resetMixerPick : undefined}
-                        onTouchStart={handleStart}
+                        onTouchStart={handleTouchStart}
                         onMouseEnter={handleMouseEnter}
                         onMouseLeave={handleMouseLeave}
                         onMouseMove={handleMove}
-                        onTouchMove={handleMove}
+                        onTouchMove={handleTouchMove}
                         onMouseUp={handleUp}
-                        onTouchEnd={handleUp}
+                        onTouchEnd={handleTouchEnd}
                       >
                         <Layer listening={!showOriginal}>
                           <Group ref={setMaskViewGroup}>
@@ -4032,8 +4119,7 @@ const ImageCanvas = memo(
                                     key={renderSubMask.id}
                                     onMaskInteractionEnd={handleMaskInteractionEnd}
                                     onMaskInteractionStart={handleMaskInteractionStart}
-                                    onMaskMouseEnter={() => !isToolActive && setIsMaskHovered(true)}
-                                    onMaskMouseLeave={() => !isToolActive && setIsMaskHovered(false)}
+                                    setIsMaskHovered={setIsMaskHovered}
                                     onPreviewUpdate={handlePreviewUpdate}
                                     onSelect={() =>
                                       isMasking ? onSelectMask(renderSubMask.id) : onSelectAiSubMask(renderSubMask.id)
@@ -4149,28 +4235,19 @@ const ImageCanvas = memo(
                       const top = (m.cy - cropY) * imageRenderSize.scale + imageRenderSize.offsetY;
 
                       return (
-                        <div
+                        <PatchMarker
                           key={`html-marker-${m.id}`}
-                          className="absolute pointer-events-auto flex items-center justify-center cursor-pointer"
+                          type={m.type}
+                          isLoading={m.isLoading}
                           style={{
                             left,
                             top,
                             transform: `translate(-50%, -50%) scale(${1 / effectiveZoomScale})`,
                             transformOrigin: 'center',
                           }}
-                          onMouseEnter={() => {
-                            setHoveredMarkerId(m.id);
-                            setIsMaskHovered(true);
-                          }}
-                          onMouseLeave={() => {
-                            setHoveredMarkerId(null);
-                            setIsMaskHovered(false);
-                          }}
-                          onPointerDown={(e) => {
-                            e.stopPropagation();
-                          }}
-                          onClick={(e) => {
-                            e.stopPropagation();
+                          onHoverChange={(isHovered) => setHoveredMarkerId(isHovered ? m.id : null)}
+                          setIsMaskHovered={setIsMaskHovered}
+                          onSelect={() => {
                             if (m.isAi) {
                               if (onSelectAiPatchContainer) onSelectAiPatchContainer(m.containerId);
                               onSelectAiSubMask(m.id);
@@ -4179,11 +4256,7 @@ const ImageCanvas = memo(
                               onSelectMask(m.id);
                             }
                           }}
-                        >
-                          <div className="p-1.5 rounded-full shadow-md transition-transform hover:scale-110 bg-surface/70 text-text-primary shadow-black/20">
-                            <PatchMarkerIcon type={m.type} isLoading={m.isLoading} />
-                          </div>
-                        </div>
+                        />
                       );
                     })}
 
