@@ -459,7 +459,6 @@ pub(crate) fn box_report(
 pub struct FittedFace {
     landmarks: Vec<[f32; 2]>,
     center: [f32; 2],
-    angle: f32,
     size: f32,
 }
 
@@ -543,7 +542,6 @@ pub fn fit_faces(
         faces.push(FittedFace {
             landmarks,
             center,
-            angle,
             size,
         });
     }

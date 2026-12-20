@@ -5,11 +5,11 @@ share the **Strength** slider (the setting is still `skinRenewal`, so older edit
 find the face with the Skin tool's own face map, and all three are worked out once and kept as a change, so moving the
 slider never redoes the work.
 
-| Method | What it does | Strong at | Leaves alone |
-|---|---|---|---|
-| **Renewal** | PiXimperfect's "one-minute retouch": a median base, a new pore grain, the original's finest detail (docs/SKIN-RENEWAL.md) | badly marked skin | the face's shape |
-| **Natural (dodge & burn)** | evens the light and shade between the size of a pore and the size of the face's shapes; takes the spots out | already decent skin to make flawless | every pore, the beard, freckles, the face's shape and light |
-| **AI (learned)** | Alibaba's ABPN, trained on retouched portraits: fills the spots with skin, then evens the skin with a learned blend layer | a "retoucher's look" in one click | the eyes, lips, hair (it was trained to touch skin only) |
+| Method                     | What it does                                                                                                              | Strong at                            | Leaves alone                                                |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------- |
+| **Renewal**                | PiXimperfect's "one-minute retouch": a median base, a new pore grain, the original's finest detail (docs/SKIN-RENEWAL.md) | badly marked skin                    | the face's shape                                            |
+| **Natural (dodge & burn)** | evens the light and shade between the size of a pore and the size of the face's shapes; takes the spots out               | already decent skin to make flawless | every pore, the beard, freckles, the face's shape and light |
+| **AI (learned)**           | Alibaba's ABPN, trained on retouched portraits: fills the spots with skin, then evens the skin with a learned blend layer | a "retoucher's look" in one click    | the eyes, lips, hair (it was trained to touch skin only)    |
 
 The Skin tool's sliders below (Spots, Redness, Pigment, Tone, Shine, Lines, Under eyes) still work on top of whichever
 method is chosen.
@@ -29,7 +29,7 @@ the same by splitting the skin into bands of size and evening each band against 
    of the face's width `F`, so resolution and framing do not matter.
 3. **Three channels:** the logarithm of the brightness (a correction is then a ratio, like a curve), and the
    logarithms of red / green and blue / green (the colour, kept apart from the brightness).
-4. **Bands.** Blurs *over the skin only* (the average of what is skin near each place, so hair, eyes and background
+4. **Bands.** Blurs _over the skin only_ (the average of what is skin near each place, so hair, eyes and background
    never leak in and the mask's edge makes no band) at widths from `s_lo` to 8 % of `F`, a √2 apart. Each band is the
    difference of two neighbouring blurs.
    - `s_lo` is above the **pore grain, measured in this photo** (the renewal's measurement: how far the finest detail
@@ -98,20 +98,20 @@ the picture in grey and the map in magenta, the stronger the colour the stronger
 never saved with the edit and never exported (it rides along with the preview request only), and it is turned off when
 another photo is opened or the Skin tool is switched off.
 
-| Map | Drawn by | What it shows |
-|---|---|---|
-| Skin | skin.wgsl | the face skin the tool works in |
-| Spots | skin.wgsl | the blemishes to heal (from the shape, or from the AI detector when its switch is on) |
-| Redness | skin.wgsl | the patches redder than this face |
-| Pigment | skin.wgsl | brown / dark patches that are pigment, not shadow |
-| Lines | skin.wgsl | the lines (curvature, or the wrinkle model) |
-| Under eyes | skin.wgsl | the under-eye band |
-| Shine | skin.wgsl | brightness above the face around it |
-| Renewal | renewal.rs | where the renewal goes and how far |
-| Dodge & burn | dodge_burn.rs | how much each place changes at full strength |
-| D&B spots | dodge_burn.rs | the spots it takes out whole |
-| Left alone | dodge_burn.rs | hair, stubble, strong edges, deep shadows it does not touch |
-| AI retouch | ai_retouch.rs | how much the learned retouch changes each place |
+| Map          | Drawn by      | What it shows                                                                         |
+| ------------ | ------------- | ------------------------------------------------------------------------------------- |
+| Skin         | skin.wgsl     | the face skin the tool works in                                                       |
+| Spots        | skin.wgsl     | the blemishes to heal (from the shape, or from the AI detector when its switch is on) |
+| Redness      | skin.wgsl     | the patches redder than this face                                                     |
+| Pigment      | skin.wgsl     | brown / dark patches that are pigment, not shadow                                     |
+| Lines        | skin.wgsl     | the lines (curvature, or the wrinkle model)                                           |
+| Under eyes   | skin.wgsl     | the under-eye band                                                                    |
+| Shine        | skin.wgsl     | brightness above the face around it                                                   |
+| Renewal      | renewal.rs    | where the renewal goes and how far                                                    |
+| Dodge & burn | dodge_burn.rs | how much each place changes at full strength                                          |
+| D&B spots    | dodge_burn.rs | the spots it takes out whole                                                          |
+| Left alone   | dodge_burn.rs | hair, stubble, strong edges, deep shadows it does not touch                           |
+| AI retouch   | ai_retouch.rs | how much the learned retouch changes each place                                       |
 
 The Skin tool's maps are drawn at a full slider, whatever the slider says, so the **detection sliders can be set
 first, map in view**, before anything is applied. The method maps follow the method chosen.

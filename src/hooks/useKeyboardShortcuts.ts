@@ -181,14 +181,14 @@ export const useKeyboardShortcuts = ({
       },
       copy_adjustments: {
         shouldFire: () => true,
-        execute: (e: any) => {
+        execute: (e: KeyboardEvent) => {
           e.preventDefault();
           handleCopyAdjustments();
         },
       },
       paste_adjustments: {
         shouldFire: () => true,
-        execute: (e: any) => {
+        execute: (e: KeyboardEvent) => {
           e.preventDefault();
           handlePasteAdjustments();
         },
@@ -209,7 +209,7 @@ export const useKeyboardShortcuts = ({
       },
       paste_files: {
         shouldFire: () => true,
-        execute: (e: any) => {
+        execute: (e: KeyboardEvent) => {
           e.preventDefault();
           handlePasteFiles('copy');
         },
@@ -234,7 +234,7 @@ export const useKeyboardShortcuts = ({
       delete_selected: {
         shouldFire: (s: any) =>
           s.ui.activeView !== 'editor' || (!s.editor.activeMaskContainerId && !s.editor.activeAiPatchContainerId),
-        execute: (e: any) => {
+        execute: (e: KeyboardEvent) => {
           e.preventDefault();
           handleDeleteSelected();
         },

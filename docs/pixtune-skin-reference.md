@@ -24,11 +24,11 @@ ratios below and so few constants in units of brightness.
 
 Per face box, in this order, falling through on failure:
 
-| source | what it gives |
-|---|---|
-| `FaceMesh.Landmarks` - 468 points | eye centres from the eye rings, mouth corners, nose tip, chin, and a convex hull of all 468 points |
+| source                                  | what it gives                                                                                                                                |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FaceMesh.Landmarks` - 468 points       | eye centres from the eye rings, mouth corners, nose tip, chin, and a convex hull of all 468 points                                           |
 | `FromFive` - the detector's 5 keypoints | eyes, nose, mouth corners; brow line at eye centre minus 0.28 x eye span; chin at mouth + 1.6 x (mouth - nose); a 24-point oval over the box |
-| `FromBox` - the box alone | eyes at 0.31 and 0.69 of the width, 0.42 of the height; mouth at 0.75; nose at 0.60; chin at 1.02; brow at 0.33; a 24-point oval |
+| `FromBox` - the box alone               | eyes at 0.31 and 0.69 of the width, 0.42 of the height; mouth at 0.75; nose at 0.60; chin at 1.02; brow at 0.33; a 24-point oval             |
 
 Face size is `eyeSpan x 2.6` from the mesh, `max(eyeSpan x 2.6, boxWidth)` from the five points, and the
 box width otherwise.
@@ -102,14 +102,14 @@ spread = Gauss(|band|, max(3, fs x 0.09))      how much this skin varies locally
 
 `sp = max(0.004, spread)` is the yardstick in three of the maps below.
 
-| map | what it finds | how |
-|---|---|---|
-| **Spots** | small blobs darker or lighter than the skin around them | `t = band / (sp x 1.6)`; `v = -t` if dark, `t x 0.55` if light; `Skin x C01(SmoothStep(0.55, 1.8, v))`. **Dark counts nearly twice what light does** - a light blob the same size is usually a highlight, not something anyone wants removed |
-| **Redness** | redder than this face's own skin, over an area | `over = (Gauss(Cr, max(2, fs x 0.03)) - CrMid) / max(2, CrSpread)`; `Skin x C01(SmoothStep(0.3, 1.5, over))`. Full at a spread and a half above the middle |
-| **Lines** | thin dark valleys: wrinkles, creases, the folds beside the nose | two widths, `max(1, fs x 0.006)` and `max(1.5, fs x 0.013)`; at each, `dark = Gauss(L, sc x 2.2) - Gauss(L, sc x 0.6)`, positive where the middle is darker; `v = C01(SmoothStep(0.45, 1.6, dark / (sp x 1.5)))`; weighted by where a face folds anyway, `where = 0.45 + 0.55 x C01(Nasolabial + UnderEye x 0.8 + Forehead x 0.6)`; the maximum of the two widths |
-| **Shine** | light bounced off the skin rather than coming out of it | `sat = (max - min) / max` of RGB; `Skin x SmoothStep(0.62, 0.92, L) x (1 - SmoothStep(0.12, 0.34, sat))`. **Bright and colourless together** - that is what separates it from skin that is simply pale |
-| **UnderEye** | darker than the cheek below it, inside the under-eye band | `cheekRef = Gauss(L, max(3, fs x 0.12))`; `deficit = (cheekRef - L) / max(0.02, cheekRef)`; `UnderEyeRegion x C01(SmoothStep(0.015, 0.16, deficit))`. Note this is weighted by the **region**, not by `Skin` |
-| **Texture** | the fine detail that is none of the above and has to survive | `lSmall = Gauss(L, max(0.8, fs x 0.004))`; `texture = Gauss(\|L - lSmall\|, max(2, fs x 0.02))`; `claimed = max(Spots, Lines, Shine)`; `Skin x C01(texture / (sp x 1.4)) x (1 - claimed)` |
+| map          | what it finds                                                   | how                                                                                                                                                                                                                                                                                                                                                               |
+| ------------ | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Spots**    | small blobs darker or lighter than the skin around them         | `t = band / (sp x 1.6)`; `v = -t` if dark, `t x 0.55` if light; `Skin x C01(SmoothStep(0.55, 1.8, v))`. **Dark counts nearly twice what light does** - a light blob the same size is usually a highlight, not something anyone wants removed                                                                                                                      |
+| **Redness**  | redder than this face's own skin, over an area                  | `over = (Gauss(Cr, max(2, fs x 0.03)) - CrMid) / max(2, CrSpread)`; `Skin x C01(SmoothStep(0.3, 1.5, over))`. Full at a spread and a half above the middle                                                                                                                                                                                                        |
+| **Lines**    | thin dark valleys: wrinkles, creases, the folds beside the nose | two widths, `max(1, fs x 0.006)` and `max(1.5, fs x 0.013)`; at each, `dark = Gauss(L, sc x 2.2) - Gauss(L, sc x 0.6)`, positive where the middle is darker; `v = C01(SmoothStep(0.45, 1.6, dark / (sp x 1.5)))`; weighted by where a face folds anyway, `where = 0.45 + 0.55 x C01(Nasolabial + UnderEye x 0.8 + Forehead x 0.6)`; the maximum of the two widths |
+| **Shine**    | light bounced off the skin rather than coming out of it         | `sat = (max - min) / max` of RGB; `Skin x SmoothStep(0.62, 0.92, L) x (1 - SmoothStep(0.12, 0.34, sat))`. **Bright and colourless together** - that is what separates it from skin that is simply pale                                                                                                                                                            |
+| **UnderEye** | darker than the cheek below it, inside the under-eye band       | `cheekRef = Gauss(L, max(3, fs x 0.12))`; `deficit = (cheekRef - L) / max(0.02, cheekRef)`; `UnderEyeRegion x C01(SmoothStep(0.015, 0.16, deficit))`. Note this is weighted by the **region**, not by `Skin`                                                                                                                                                      |
+| **Texture**  | the fine detail that is none of the above and has to survive    | `lSmall = Gauss(L, max(0.8, fs x 0.004))`; `texture = Gauss(\|L - lSmall\|, max(2, fs x 0.02))`; `claimed = max(Spots, Lines, Shine)`; `Skin x C01(texture / (sp x 1.4)) x (1 - claimed)`                                                                                                                                                                         |
 
 Texture is the whole reason a result can avoid looking like plastic. The other five say what to take
 away; this one says what to put back, and it explicitly stands down wherever another map has claimed
@@ -153,20 +153,22 @@ cannot quietly do another's job:
 4. **Under eyes** `under = Around - lNow`; if positive, `yy += 219 x under x UnderEye x underEye x 0.8`.
 5. **Redness** - colour only, brightness untouched. Correct a flush by darkening it and the face goes
    grey, which is the usual giveaway.
+
    ```
    k = clamp(Redness / Skin, 0, 1) x redness      the map's skin weight divided back out
    cr -= (cr - toCr) x k
    cb -= (cb - toCb) x k x cbShare
    ```
+
    The division is not cosmetic: the map carries `Skin` and the whole correction is faded by `Skin`
    again at the end, and counting it twice is what kept a full slider from ever arriving.
 
-   | `rednessWay` | name | target | cbShare | extra |
-   |---|---|---|---|---|
-   | 0 | This skin | `CrMid` | 0.35 | the patch comes out the colour of the cheek beside it |
-   | 1 | Half way | `CrMid` | 0.35 | `k x 0.5` - the flush calmed rather than erased |
-   | 2 | Warm | `CrMid + CrSpread` | 0.15 | the skin colour with some warmth kept |
-   | 3 | Even | `CrMid - CrSpread x 0.6` | 0.70 | the red taken out and nothing put back, the flattest |
+   | `rednessWay` | name      | target                   | cbShare | extra                                                 |
+   | ------------ | --------- | ------------------------ | ------- | ----------------------------------------------------- |
+   | 0            | This skin | `CrMid`                  | 0.35    | the patch comes out the colour of the cheek beside it |
+   | 1            | Half way  | `CrMid`                  | 0.35    | `k x 0.5` - the flush calmed rather than erased       |
+   | 2            | Warm      | `CrMid + CrSpread`       | 0.15    | the skin colour with some warmth kept                 |
+   | 3            | Even      | `CrMid - CrSpread x 0.6` | 0.70    | the red taken out and nothing put back, the flattest  |
 
 6. **Keep texture** `yy += 219 x Fine x Texture x keepTexture` - the skin's own grain back on top of
    whatever was done to it.
@@ -180,15 +182,15 @@ not the same as smoothing a blemish away.
 
 These four use a different, older skin mask: `Face.SkinMask`, which is `SkinScore` - a **fixed**
 Cb 110 / Cr 152, spreads 16 / 13 - times an ellipse around each face (`FaceRegion`, grow 1.5, soft 0.6),
-blurred by `max(1, 2.5 x Scale)`. It is not the fitted atlas. *(Carrying this over is an opportunity to
-drop the fixed thresholds and use the atlas throughout.)*
+blurred by `max(1, 2.5 x Scale)`. It is not the fitted atlas. _(Carrying this over is an opportunity to
+drop the fixed thresholds and use the atlas throughout.)_
 
-| step | parameter | what it does |
-|---|---|---|
-| **Skin smoothing** | `smoothing` | `SmoothSkin` = a guided filter per channel, radius `max(2, fs x 0.035)`, eps 0.0028; blended at `min(1, skin x 1.4) x smoothing x 0.92`. This is the old single slider that blurs every bit of skin alike - the per-fault maps exist to make it unnecessary |
-| **Skin tone** | `skintone` 0-5 | adds a per-channel offset plus a lift, times the skin mask. 0 none; 1 pale `(+0.02, +0.01, +0.03)` lift `+0.06`; 2 light `(+0.04, +0.015, -0.01)` lift `+0.03`; 3 medium `(+0.05, 0, -0.04)` lift 0; 4 deep `(0, -0.03, -0.06)` lift `-0.05`; 5 rosy `(+0.05, -0.01, +0.01)` lift `+0.01` |
-| **Face spotlight** | `spotlight` | multiplies RGB by `1 + spot x 0.32 x m - spot x 0.28 x (1 - m)`, where `m` is `FaceRegion(1.25, 1.2)` or, with no face, a centred ellipse at 0.42 of the height, radius `MinDim x 0.45`. Lifts the face and drops everything else |
-| **Eye clarity** | `eyes` | `EyeClarity`: `d = (L - Gauss(L, max(1, fs x 0.012))) x 2.4 + (L - Gauss(L, max(0.7, fs x 0.004))) x 2.0 + 0.04`, added to all three channels, weighted by gaussian blobs at 0.31 and 0.69 of the face width, 0.40 of its height, radius `fw x 0.13` and 0.7 as tall. Local contrast, a touch of sharpening, and a small lift |
+| step               | parameter      | what it does                                                                                                                                                                                                                                                                                                                  |
+| ------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Skin smoothing** | `smoothing`    | `SmoothSkin` = a guided filter per channel, radius `max(2, fs x 0.035)`, eps 0.0028; blended at `min(1, skin x 1.4) x smoothing x 0.92`. This is the old single slider that blurs every bit of skin alike - the per-fault maps exist to make it unnecessary                                                                   |
+| **Skin tone**      | `skintone` 0-5 | adds a per-channel offset plus a lift, times the skin mask. 0 none; 1 pale `(+0.02, +0.01, +0.03)` lift `+0.06`; 2 light `(+0.04, +0.015, -0.01)` lift `+0.03`; 3 medium `(+0.05, 0, -0.04)` lift 0; 4 deep `(0, -0.03, -0.06)` lift `-0.05`; 5 rosy `(+0.05, -0.01, +0.01)` lift `+0.01`                                     |
+| **Face spotlight** | `spotlight`    | multiplies RGB by `1 + spot x 0.32 x m - spot x 0.28 x (1 - m)`, where `m` is `FaceRegion(1.25, 1.2)` or, with no face, a centred ellipse at 0.42 of the height, radius `MinDim x 0.45`. Lifts the face and drops everything else                                                                                             |
+| **Eye clarity**    | `eyes`         | `EyeClarity`: `d = (L - Gauss(L, max(1, fs x 0.012))) x 2.4 + (L - Gauss(L, max(0.7, fs x 0.004))) x 2.0 + 0.04`, added to all three channels, weighted by gaussian blobs at 0.31 and 0.69 of the face width, 0.40 of its height, radius `fw x 0.13` and 0.7 as tall. Local contrast, a touch of sharpening, and a small lift |
 
 ---
 
@@ -225,20 +227,20 @@ and evicts. It is still a real gap, and the ported version should not copy it.
 In `AppTools.cs`, tool id `portrait`, all sliders 0-100. **Nothing is on until a slider is moved** - a
 face is not something to correct by default.
 
-| key | UI default | default in `Face.Portrait` | what it drives |
-|---|---|---|---|
-| `spotlight` | 0 | 25 | face spotlight |
-| `smoothing` | 0 | 25 | the old whole-skin guided-filter smoothing |
-| `eyes` | 0 | 25 | eye clarity |
-| `spots` | 0 | 0 | the Spots map |
-| `redness` | 0 | 0 | the Redness map |
-| `rednessway` | 0 | 0 | which of the four targets |
-| `wrinkles` | 0 | 0 | the Lines map |
-| `shine` | 0 | 0 | the Shine map |
-| `undereye` | 0 | 0 | the UnderEye map |
-| `keeptexture` | 0 | **60** | the Texture map |
-| `skintone` | 0 | 0 | one of six tone presets |
-| `faces` | — | — | the detected boxes, `"x,y,w,h;..."` normalised |
+| key           | UI default | default in `Face.Portrait` | what it drives                                 |
+| ------------- | ---------- | -------------------------- | ---------------------------------------------- |
+| `spotlight`   | 0          | 25                         | face spotlight                                 |
+| `smoothing`   | 0          | 25                         | the old whole-skin guided-filter smoothing     |
+| `eyes`        | 0          | 25                         | eye clarity                                    |
+| `spots`       | 0          | 0                          | the Spots map                                  |
+| `redness`     | 0          | 0                          | the Redness map                                |
+| `rednessway`  | 0          | 0                          | which of the four targets                      |
+| `wrinkles`    | 0          | 0                          | the Lines map                                  |
+| `shine`       | 0          | 0                          | the Shine map                                  |
+| `undereye`    | 0          | 0                          | the UnderEye map                               |
+| `keeptexture` | 0          | **60**                     | the Texture map                                |
+| `skintone`    | 0          | 0                          | one of six tone presets                        |
+| `faces`       | —          | —                          | the detected boxes, `"x,y,w,h;..."` normalised |
 
 The two columns differ because the code defaults predate the decision that nothing is applied
 automatically. The UI always writes a value, so the code defaults only reach edits saved before those
@@ -253,18 +255,18 @@ The per-fault block only runs at all when a face was found **and** at least one 
 
 On branch `skin-by-fault` (`src-tauri/src/effects/skin.rs`, `src-tauri/src/shaders/skin.wgsl`):
 
-| | state |
-|---|---|
-| Spots | ported, same blob-at-its-own-size method |
-| Redness | ported, all four targets |
-| Shine | ported |
-| Keep texture | ported |
-| the face's own colour | ported, measured on the card as a 256-bin histogram over the skin pixels, median and the 75th percentile for the spread |
-| **Lines** | ported (`sk_valley`, `sk_band`, `sk_lines`): two widths of valley that follow the face's width, read against how much this skin varies from place to place, weighted by where a face folds |
-| **Under eyes** | ported (`sk_lines`, applied in `sk_apply`): darker than the cheek below it, inside the under-eye band |
-| the regions | ported as far as the maps need: `compose_skin_regions` in `masks/face.rs` builds the fold weight (Nasolabial + UnderEye x 0.8 + Forehead x 0.6) and the UnderEye band from the 478 landmarks, in the face's own upright frame, and the two travel with the edit as `skinLinesMap` and `skinUnderEyeMap`. Cheeks and NoseChin are not built: nothing ported reads them |
-| skin smoothing, skin tone, spotlight, eye clarity | not ported, and arguably should not be: RapidRAW can already do all four through its existing adjustments on a face-part mask |
-| the brush tool | not ported; RapidRAW's own brush masks cover it |
+|                                                   | state                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Spots                                             | ported, same blob-at-its-own-size method                                                                                                                                                                                                                                                                                                                              |
+| Redness                                           | ported, all four targets                                                                                                                                                                                                                                                                                                                                              |
+| Shine                                             | ported                                                                                                                                                                                                                                                                                                                                                                |
+| Keep texture                                      | ported                                                                                                                                                                                                                                                                                                                                                                |
+| the face's own colour                             | ported, measured on the card as a 256-bin histogram over the skin pixels, median and the 75th percentile for the spread                                                                                                                                                                                                                                               |
+| **Lines**                                         | ported (`sk_valley`, `sk_band`, `sk_lines`): two widths of valley that follow the face's width, read against how much this skin varies from place to place, weighted by where a face folds                                                                                                                                                                            |
+| **Under eyes**                                    | ported (`sk_lines`, applied in `sk_apply`): darker than the cheek below it, inside the under-eye band                                                                                                                                                                                                                                                                 |
+| the regions                                       | ported as far as the maps need: `compose_skin_regions` in `masks/face.rs` builds the fold weight (Nasolabial + UnderEye x 0.8 + Forehead x 0.6) and the UnderEye band from the 478 landmarks, in the face's own upright frame, and the two travel with the edit as `skinLinesMap` and `skinUnderEyeMap`. Cheeks and NoseChin are not built: nothing ported reads them |
+| skin smoothing, skin tone, spotlight, eye clarity | not ported, and arguably should not be: RapidRAW can already do all four through its existing adjustments on a face-part mask                                                                                                                                                                                                                                         |
+| the brush tool                                    | not ported; RapidRAW's own brush masks cover it                                                                                                                                                                                                                                                                                                                       |
 
 The regions were the piece of work left when this was written, and they are now done, built from the
 478-point mesh in the face's own upright frame rather than from the anchor-and-oval scheme described

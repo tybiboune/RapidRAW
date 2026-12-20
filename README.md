@@ -21,13 +21,13 @@ working; a change that would undo or break one of them is left out.
 - **Some additions need software or files that are not included in the distribution.** Without them the rest of the
   app works normally; only that feature is unavailable or falls back to RapidRAW's behaviour:
 
-| Feature | Needs | How |
-|---|---|---|
-| Nikon HE / HE\* NEFs (Z6 III and others) | [Adobe DNG Converter](https://helpx.adobe.com/camera-raw/using/adobe-dng-converter.html) (free) | the app offers to download and install it; without it, only the embedded preview is shown |
-| DxO denoising | an installed **DxO PhotoLab** (commercial) | the app drives PhotoLab itself |
-| Skin > Lines (wrinkle detection) | `ffhq_wrinkle_unet.onnx` | not hosted anywhere (CC BY-NC-SA weights): put in the models folder by hand |
-| Skin spots detection, AI skin retouch | `abpn_blemish_detection.onnx`, `abpn_retouch_blend.onnx`, `abpn_retouch_inpaint.onnx` | exported from Alibaba's ABPN weights with `scripts/export_blemish_onnx.py` and `scripts/export_abpn_retouch_onnx.py`, put in the models folder by hand |
-| Deblur, *Out of focus* mode | `deblur_defocus_restormer.onnx` | exported with `scripts/export_deblur_onnx.py`, put in the models folder by hand |
+| Feature                                  | Needs                                                                                           | How                                                                                                                                                    |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Nikon HE / HE\* NEFs (Z6 III and others) | [Adobe DNG Converter](https://helpx.adobe.com/camera-raw/using/adobe-dng-converter.html) (free) | the app offers to download and install it; without it, only the embedded preview is shown                                                              |
+| DxO denoising                            | an installed **DxO PhotoLab** (commercial)                                                      | the app drives PhotoLab itself                                                                                                                         |
+| Skin > Lines (wrinkle detection)         | `ffhq_wrinkle_unet.onnx`                                                                        | not hosted anywhere (CC BY-NC-SA weights): put in the models folder by hand                                                                            |
+| Skin spots detection, AI skin retouch    | `abpn_blemish_detection.onnx`, `abpn_retouch_blend.onnx`, `abpn_retouch_inpaint.onnx`           | exported from Alibaba's ABPN weights with `scripts/export_blemish_onnx.py` and `scripts/export_abpn_retouch_onnx.py`, put in the models folder by hand |
+| Deblur, _Out of focus_ mode              | `deblur_defocus_restormer.onnx`                                                                 | exported with `scripts/export_deblur_onnx.py`, put in the models folder by hand                                                                        |
 
 The models folder is `%APPDATA%\io.github.CyberTimon.RapidRAW\models`. The other new models (face parser,
 CodeFormer, RealPLKSR ×4, RawForge) download by themselves on first use, like RapidRAW's own. Several face models
@@ -41,12 +41,12 @@ contributors.
 **Portrait retouching**
 
 - **Where each tool is and the order to use them in**: [docs/PORTRAIT-WORKFLOW.md](docs/PORTRAIT-WORKFLOW.md).
-- **A Skin tool that works by kind of fault**, over the face the masking already finds: *Spots*, *Redness*,
-  *Pigment*, *Tone*, *Shine*, *Lines* and *Under eyes*, each with its own slider. Blemishes and
+- **A Skin tool that works by kind of fault**, over the face the masking already finds: _Spots_, _Redness_,
+  _Pigment_, _Tone_, _Shine_, _Lines_ and _Under eyes_, each with its own slider. Blemishes and
   lines are healed from the clean skin around them; the nose, the lips and the eyes are kept out.
 - **One-button skin retouch, three ways** ([docs/SKIN-RETOUCH-METHODS.md](docs/SKIN-RETOUCH-METHODS.md)):
   - **Renewal**: an automated interpretation, worked out with AI, of PiXimperfect's YouTube tutorial
-    *Flawless 1-Min Skin Retouch Action in Photoshop!* (median base, new pore grain, the original's finest detail),
+    _Flawless 1-Min Skin Retouch Action in Photoshop!_ (median base, new pore grain, the original's finest detail),
     with every value the retoucher judges by eye worked out from the photo
     ([docs/SKIN-RENEWAL.md](docs/SKIN-RENEWAL.md)). It is not affiliated with or endorsed by PiXimperfect;
   - **Natural**: an automatic dodge & burn that evens light and shade and keeps every pore, freckle and the face's
@@ -57,7 +57,7 @@ contributors.
 
 **Repairing photos**
 
-- **Brushed repairs**: *Deblur* (camera shake or missed focus), *Dust Spots* and *Power Lines*.
+- **Brushed repairs**: _Deblur_ (camera shake or missed focus), _Dust Spots_ and _Power Lines_.
 - **Upscale ×4** with darktable's RealPLKSR model, and **Superfocus**: a sharper photo at its own size. The upscaler
   cleans it, it comes back down, and the lens blur is taken out by deconvolution, held to each pixel's neighbours so
   that strong edges get no outlines.
@@ -76,7 +76,7 @@ contributors.
 
 ---
 
-*What follows is RapidRAW's own README, unchanged.*
+_What follows is RapidRAW's own README, unchanged._
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/editor.jpg" alt="RapidRAW Editor">

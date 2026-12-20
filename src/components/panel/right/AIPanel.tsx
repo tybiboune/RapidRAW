@@ -72,7 +72,7 @@ import { useDelayedLoading } from '../../../hooks/useDelayedLoading';
 import ToolTile from '../../ui/ToolTile';
 import { StampControls, useVideoRetouch } from '../../../store/videoIntegration';
 
-export const STANDALONE_MASK_TYPES: Mask[] = [
+const STANDALONE_MASK_TYPES: Mask[] = [
   Mask.Clone,
   Mask.Heal,
   Mask.Liquify,
