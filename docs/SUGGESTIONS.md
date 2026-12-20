@@ -3,17 +3,17 @@
 Ideas and references collected for RapiderRaw. Nothing here is started; this is the list to pick from.
 (Issue links are upstream RapidRAW feature requests; titles and states as of 15 Nov 2026.)
 
-| Issue | Request | Where it lands | Touches the caches? |
-|---|---|---|---|
-| [#2083](https://github.com/CyberTimon/RapidRAW/issues/2083) | New demosaic algorithm for RapidRAW-Dnglab | the decoder, below everything | **yes, the deepest of all** |
-| [#2059](https://github.com/CyberTimon/RapidRAW/issues/2059) | Visualise affected areas for colour and tonal adjustments | an overlay on the display | **no, and it must not** |
-| [#1992](https://github.com/CyberTimon/RapidRAW/issues/1992) | Method for slider fine control | the front end alone | no |
-| [#1983](https://github.com/CyberTimon/RapidRAW/issues/1983) | Add focus peaking | an overlay on the display | **no, and it must not** |
-| [#1962](https://github.com/CyberTimon/RapidRAW/issues/1962) | Integration with an AI sharpening tool | a tiled AI job | yes, like denoise |
-| [#1898](https://github.com/CyberTimon/RapidRAW/issues/1898) | Update AI models and introduce a small AI hub | the model registry | **yes, and it is the subtle one** |
-| [#1539](https://github.com/CyberTimon/RapidRAW/issues/1539) | More noise reduction and sharpening options | the main processor, plus mask algebra | yes, the ordinary way |
-| [#1129](https://github.com/CyberTimon/RapidRAW/issues/1129) | Film emulation specific features | the main processor | yes, the ordinary way |
-| — | [Dust spot detector](https://huggingface.co/fujiba/klarsky-dust-spot-detector-experimental) | a map plus a staged effect | yes, like skin |
+| Issue                                                       | Request                                                                                     | Where it lands                        | Touches the caches?               |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------- | --------------------------------- |
+| [#2083](https://github.com/CyberTimon/RapidRAW/issues/2083) | New demosaic algorithm for RapidRAW-Dnglab                                                  | the decoder, below everything         | **yes, the deepest of all**       |
+| [#2059](https://github.com/CyberTimon/RapidRAW/issues/2059) | Visualise affected areas for colour and tonal adjustments                                   | an overlay on the display             | **no, and it must not**           |
+| [#1992](https://github.com/CyberTimon/RapidRAW/issues/1992) | Method for slider fine control                                                              | the front end alone                   | no                                |
+| [#1983](https://github.com/CyberTimon/RapidRAW/issues/1983) | Add focus peaking                                                                           | an overlay on the display             | **no, and it must not**           |
+| [#1962](https://github.com/CyberTimon/RapidRAW/issues/1962) | Integration with an AI sharpening tool                                                      | a tiled AI job                        | yes, like denoise                 |
+| [#1898](https://github.com/CyberTimon/RapidRAW/issues/1898) | Update AI models and introduce a small AI hub                                               | the model registry                    | **yes, and it is the subtle one** |
+| [#1539](https://github.com/CyberTimon/RapidRAW/issues/1539) | More noise reduction and sharpening options                                                 | the main processor, plus mask algebra | yes, the ordinary way             |
+| [#1129](https://github.com/CyberTimon/RapidRAW/issues/1129) | Film emulation specific features                                                            | the main processor                    | yes, the ordinary way             |
+| —                                                           | [Dust spot detector](https://huggingface.co/fujiba/klarsky-dust-spot-detector-experimental) | a map plus a staged effect            | yes, like skin                    |
 
 ---
 
@@ -29,13 +29,13 @@ settings were not in `calculate_effects_hash`. The rendered effects stage was si
 
 All of it lives in `src-tauri/src/render/cache_utils.rs`.
 
-| hash | what it covers | what it governs |
-|---|---|---|
-| `calculate_patch_hash` | AI patches (clone/heal), AI denoise, negative conversion; plus orientation and geometry when any patch relies on a generated mask | the patched source, thumbnails, presets |
-| `calculate_geometry_hash` | the patch hash, plus every key in `GEOMETRY_KEYS` | `ai_cache_key`, so every AI mask and cached embedding is per path **and** per geometry; `get_cached_full_warped_image` |
-| `calculate_effects_hash` | per staged effect: its enabled flag, then its own keys - `lensBlur`, `relight`, `fog`, `skin` | `Source::key()` in `render/source.rs`, the key of the whole staged-effects result |
-| `calculate_transform_hash` | orientation, rotation, flips, lens blur enabled, patches, denoise, negative conversion, skin | the export size estimate, `render/commands.rs`, the preview worker |
-| `calculate_full_job_hash` | the path and the entire adjustments JSON | the preview worker's job identity |
+| hash                       | what it covers                                                                                                                    | what it governs                                                                                                        |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `calculate_patch_hash`     | AI patches (clone/heal), AI denoise, negative conversion; plus orientation and geometry when any patch relies on a generated mask | the patched source, thumbnails, presets                                                                                |
+| `calculate_geometry_hash`  | the patch hash, plus every key in `GEOMETRY_KEYS`                                                                                 | `ai_cache_key`, so every AI mask and cached embedding is per path **and** per geometry; `get_cached_full_warped_image` |
+| `calculate_effects_hash`   | per staged effect: its enabled flag, then its own keys - `lensBlur`, `relight`, `fog`, `skin`                                     | `Source::key()` in `render/source.rs`, the key of the whole staged-effects result                                      |
+| `calculate_transform_hash` | orientation, rotation, flips, lens blur enabled, patches, denoise, negative conversion, skin                                      | the export size estimate, `render/commands.rs`, the preview worker                                                     |
+| `calculate_full_job_hash`  | the path and the entire adjustments JSON                                                                                          | the preview worker's job identity                                                                                      |
 
 ### Two places to add a feature, with different duties
 
@@ -98,7 +98,7 @@ other open requests ([#1530](https://github.com/CyberTimon/RapidRAW/issues/1530)
 [#684](https://github.com/CyberTimon/RapidRAW/issues/684)) ask for a selectable demosaic, so build it as
 a setting from the start rather than swapping the default and being asked for the old one back.
 
-**The cache note, and it is the serious one.** The demosaic result *is* the decoded image, at the bottom
+**The cache note, and it is the serious one.** The demosaic result _is_ the decoded image, at the bottom
 of every cache above it. A setting that changes it must invalidate `decoded_image_cache`, and through it
 `full_warped_cache`, every preview stage slot, and every AI cache keyed by `ai_cache_key` - the
 embeddings and the face analysis were computed from the old pixels. Two honest options: make it a
@@ -170,7 +170,7 @@ mechanism with a different weight, and doing them separately means writing the o
 colour. One compute pass, or a branch in the display shader. Sensitivity and colour as settings.
 
 **The cache note.** As #2059, and worth repeating because it is the thing that will go wrong: **no hash,
-no sidecar, no adjustment key.** If it is ever tempted to read the *unprocessed* image instead - which
+no sidecar, no adjustment key.** If it is ever tempted to read the _unprocessed_ image instead - which
 is arguably more useful, since focus is a property of the capture rather than of the edit - take it from
 the decoded cache rather than adding a stage, so no new cache slot appears.
 
@@ -185,7 +185,7 @@ only.
 `ai/tiling.rs`, a model entry in `ai/models.rs`.
 
 **How.** Denoise is the template in every respect - `hash_ai_denoise`, the tiling, the progress events,
-the per-image application. On the model: GFPGAN is face-only and is really face *restoration*, a
+the per-image application. On the model: GFPGAN is face-only and is really face _restoration_, a
 different feature that overlaps awkwardly with the skin work on `skin-by-fault`. A general
 super-resolution model run at 1x, or the existing `2xBHI_small_span_rapidraw` applied and downscaled, is
 closer to what is being asked and needs no new model at all. Worth measuring before downloading
@@ -212,7 +212,7 @@ than constants, with the per-feature choice in settings. The verification path s
 is: it is what guarantees a corrupt file is replaced rather than used.
 
 **On the models themselves, we have measurements.** Depth Anything 3 Small was tried against V2 Small
-for lens blur and was *worse*: on a close portrait it returns the subject as a near-flat white cut-out
+for lens blur and was _worse_: on a close portrait it returns the subject as a near-flat white cut-out
 against a blotchy background - a segmentation rather than a depth field - and turns hair into a hard
 silhouette. V2 Large was tried too and measured no better than V2 Small: the face modelled over 21.6,
 23.8 and 25.1 % of the face-to-background gap for Small, Base and Large, with nose-and-socket structure
@@ -294,6 +294,6 @@ keys go into `calculate_effects_hash`; see the skin miss above. If instead it em
 it rides on `hash_ai_patches` into `calculate_patch_hash`, which invalidates far more and is right if
 the dust is removed from the source rather than at the end.
 
-Dust is also per *sensor*, not per picture: the same spots land in the same places across a whole shoot.
+Dust is also per _sensor_, not per picture: the same spots land in the same places across a whole shoot.
 Detecting once and offering the result across a selection would be worth more than per-image detection,
 and that is a library-level feature rather than an editing one.

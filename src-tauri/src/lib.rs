@@ -588,6 +588,7 @@ pub fn run() {
             library::presets::generate_preset_preview,
             render::commands::warp_grid,
             render::commands::generate_uncropped_preview,
+            app::logging::connect_log_repository,
             app::logging::get_log_file_path,
             app::logging::frontend_log,
             merge::save_collage,

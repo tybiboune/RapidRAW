@@ -1,4 +1,5 @@
 use crate::ai::processing::{CachedDepthMap, Esam3Features, ImageEmbeddings};
+use crate::ai::watch;
 use crate::effects::maps::EffectMapKind;
 use crate::masks::face::{FaceAnalysis, FaceParsing};
 use anyhow::Result;
@@ -606,13 +607,11 @@ impl AiModels {
             AiMaskModel::FaceRestore => &[Self::face_restorer],
             AiMaskModel::Foreground | AiMaskModel::Depth => &[],
         };
-        std::thread::scope(|scope| {
-            for load in loaders {
-                scope.spawn(move || {
-                    let _ = load(self);
-                });
+        for load in loaders {
+            if let Err(e) = load(self) {
+                log::warn!("A model of {model:?} could not be loaded ahead of its use: {e}");
             }
-        });
+        }
     }
 
     fn esam3_text_encoder(&self) -> Result<SharedSession> {
@@ -1070,7 +1069,9 @@ fn build_session_with_dims(
     patch: Option<ModelPatch>,
     fixed_dims: &[(&str, i64)],
 ) -> Result<Session> {
+    let name = model_path.file_name().unwrap_or_default().display();
     if use_gpu && GPU_STATUS.load(Ordering::Acquire) < GPU_FAILED && gpu_provider_available() {
+        watch::step(format!("loading {name} on the graphics card"));
         make_room_for(model_path);
         match create_session(model_path, kind, true, patch, fixed_dims) {
             Ok(session) => {
@@ -1089,6 +1090,7 @@ fn build_session_with_dims(
             ),
         }
     }
+    watch::step(format!("loading {name} on the processor"));
     Ok(create_session(model_path, kind, false, patch, fixed_dims)?)
 }
 
@@ -1304,6 +1306,7 @@ async fn download_model(
             }
             file.write_all(&chunk)?;
             written += chunk.len() as u64;
+            watch::still_working();
             if total > 0 && last_progress.elapsed() >= Duration::from_millis(200) {
                 last_progress = Instant::now();
                 report(written);
@@ -1427,6 +1430,7 @@ async fn download_and_verify_model_until(
     cancelled: Cancelled<'_>,
 ) -> Result<()> {
     let dest_path = models_dir.join(asset.filename);
+    watch::step(format!("checking {}", asset.filename));
     let is_valid = match asset.sha256 {
         Some(expected_hash) => verify_sha256(&dest_path, expected_hash)?,
         None => dest_path.exists(),
@@ -1438,6 +1442,7 @@ async fn download_and_verify_model_until(
             fs::remove_file(&dest_path)?;
         }
         let _ = app_handle.emit("ai-model-download-start", asset.name);
+        watch::step(format!("downloading {}", asset.filename));
         let download_result = async {
             download_model(app_handle, asset, &dest_path, cancelled).await?;
             if let Some(expected_hash) = asset.sha256

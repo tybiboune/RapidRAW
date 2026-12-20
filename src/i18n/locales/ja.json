@@ -2470,6 +2470,10 @@
       "deleteEditsDesc": "ライブラリフォルダー内の .rrdata サイドカーをすべて削除します。元に戻せません。",
       "libraryAndWorkspace": "ライブラリとワークスペース",
       "limit": "上限",
+      "logSave": "保存して送信",
+      "logSending": "ログを GitHub に送信",
+      "logSendingDesc": "起動時と障害発生時に非公開リポジトリへ送信します。フォルダー名と写真名が含まれます。",
+      "logToken": "GitHub トークン",
       "modals": {
         "aiDenoiseMessage": "AIノイズ除去キャッシュを消去してもよろしいですか？\n\nAIノイズ除去が有効な画像は再度処理する必要があり、1枚あたり数分かかる場合があります。",
         "aiMapsMessage": "深度・法線マップをクリアしてもよろしいですか？\n\nレンズブラー、フォグ、リライトを使用している画像は、次に開いたときにマップを再生成します。",
@@ -2517,6 +2521,8 @@
         "cacheSuccess": "サムネイルキャッシュを正常に削除しました。",
         "cleared": "正常にクリアされました。",
         "layoutResetSuccess": "ワークスペースレイアウトがデフォルトにリセットされました。",
+        "logSendingOff": "ログの送信はオフです。",
+        "logSent": "ログを送信しました。",
         "sidecarSuccess": "{{count}} 件のサイドカーファイルを正常に削除しました。",
         "sidecarSuccess_one": "{{count}} 件のサイドカーファイルを正常に削除しました。",
         "sidecarSuccess_other": "{{count}} 件のサイドカーファイルを正常に削除しました。"

@@ -190,7 +190,7 @@ export function useAiMasking() {
       }));
 
       try {
-        const newPatchDataJson: any = await invoke(REPAIR_COMMANDS[repair.type], {
+        const newPatchDataJson = await invoke<string>(REPAIR_COMMANDS[repair.type], {
           currentAdjustments: adjustments,
           patchDefinition: patch,
         });
@@ -237,7 +237,7 @@ export function useAiMasking() {
       }));
 
       try {
-        const newPatchDataJson: any = await invoke(Invokes.InvokeGenerativeReplaseWithMaskDef, {
+        const newPatchDataJson = await invoke<string>(Invokes.InvokeGenerativeReplaseWithMaskDef, {
           currentAdjustments: adjustments,
           patchDefinition: patchDefinition,
           path: selectedImage.path,
@@ -335,7 +335,7 @@ export function useAiMasking() {
         };
 
         const patchDefinitionForBackend = updatedAdjustmentsForBackend.aiPatches.find((p: AiPatch) => p.id === patchId);
-        const newPatchDataJson: any = await invoke(Invokes.InvokeGenerativeReplaseWithMaskDef, {
+        const newPatchDataJson = await invoke<string>(Invokes.InvokeGenerativeReplaseWithMaskDef, {
           currentAdjustments: updatedAdjustmentsForBackend,
           patchDefinition: { ...patchDefinitionForBackend, prompt: '' },
           path: selectedImage.path,

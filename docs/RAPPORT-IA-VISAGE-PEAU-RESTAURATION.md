@@ -31,19 +31,19 @@ Ce document décrit tout ce qui a été ajouté ou modifié dans RapidRAW sur ce
 
 ## 1. Vue d'ensemble
 
-| Fonction | Où dans l'interface | Modèle / méthode |
-|---|---|---|
-| Rides par IA | Effets → Peau → curseur **Lines** → interrupteur **Find lines with AI** | FFHQ-Wrinkle U-Net |
-| Boutons, grains de beauté, milium par IA | Effets → Peau → curseur **Spots** → interrupteur **Find spots with AI** | Détecteur de défauts ABPN (Alibaba) |
-| Taches pigmentaires | Effets → Peau → curseur **Pigment spots** (+ curseur de détection) | Calcul dans le shader |
-| Uniformisation du teint | Effets → Peau → curseur **Even tone** | Calcul dans le shader |
-| Peau trouvée par IA | Effets → Peau → **Skin found by** : Landmarks / AI parsing / Both | SegFormer face parsing |
-| Masques de parties du visage plus fins | Masques → IA → **Face** → **Found by** + 3 nouvelles parties (oreilles, cou, lunettes) | SegFormer face parsing |
-| Restauration de visage | Panneau IA → outils de retouche → **Restore Face** (pinceau) | CodeFormer |
-| Défloutage | Panneau IA → outils de retouche → **Deblur** (pinceau) | FFTformer (bougé) / Restormer (mise au point) |
-| Taches de capteur | Panneau IA → outils de retouche → **Dust Spots** (pinceau) | Détection et correction par calcul |
-| Fils électriques | Panneau IA → outils de retouche → **Power Lines** (pinceau) | Détection et remplissage par calcul |
-| Agrandissement ×4 | Détails → Super résolution → **×2 / ×4** | RealPLKSR de darktable |
+| Fonction                                 | Où dans l'interface                                                                    | Modèle / méthode                              |
+| ---------------------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------- |
+| Rides par IA                             | Effets → Peau → curseur **Lines** → interrupteur **Find lines with AI**                | FFHQ-Wrinkle U-Net                            |
+| Boutons, grains de beauté, milium par IA | Effets → Peau → curseur **Spots** → interrupteur **Find spots with AI**                | Détecteur de défauts ABPN (Alibaba)           |
+| Taches pigmentaires                      | Effets → Peau → curseur **Pigment spots** (+ curseur de détection)                     | Calcul dans le shader                         |
+| Uniformisation du teint                  | Effets → Peau → curseur **Even tone**                                                  | Calcul dans le shader                         |
+| Peau trouvée par IA                      | Effets → Peau → **Skin found by** : Landmarks / AI parsing / Both                      | SegFormer face parsing                        |
+| Masques de parties du visage plus fins   | Masques → IA → **Face** → **Found by** + 3 nouvelles parties (oreilles, cou, lunettes) | SegFormer face parsing                        |
+| Restauration de visage                   | Panneau IA → outils de retouche → **Restore Face** (pinceau)                           | CodeFormer                                    |
+| Défloutage                               | Panneau IA → outils de retouche → **Deblur** (pinceau)                                 | FFTformer (bougé) / Restormer (mise au point) |
+| Taches de capteur                        | Panneau IA → outils de retouche → **Dust Spots** (pinceau)                             | Détection et correction par calcul            |
+| Fils électriques                         | Panneau IA → outils de retouche → **Power Lines** (pinceau)                            | Détection et remplissage par calcul           |
+| Agrandissement ×4                        | Détails → Super résolution → **×2 / ×4**                                               | RealPLKSR de darktable                        |
 
 L'interface est en anglais dans toutes les langues pour ces nouveaux libellés : c'est la règle du dépôt, les traductions viennent après.
 
@@ -61,25 +61,25 @@ Il y a deux modes d'installation :
 - **Automatique** : RapidRAW télécharge le fichier à la première utilisation et vérifie son empreinte SHA-256. L'interface affiche alors « téléchargement du modèle ».
 - **Manuel** : aucun site n'héberge ce modèle au format ONNX. Le fichier doit être produit par le script indiqué, puis copié dans le dossier. S'il manque, RapidRAW affiche un message qui donne le nom du fichier et le dossier où le mettre.
 
-| Modèle | Fichier | Taille | Installation | Source | Licence |
-|---|---|---|---|---|---|
-| FFHQ-Wrinkle U-Net | `ffhq_wrinkle_unet.onnx` | 289 Mo | Manuelle, [`scripts/export_wrinkle_onnx.py`](../scripts/export_wrinkle_onnx.py) | [rmsandu/ffhq-wrinkle-unet](https://huggingface.co/rmsandu/ffhq-wrinkle-unet) | CC BY-NC-SA 4.0 |
-| Détecteur de défauts ABPN | `abpn_blemish_detection.onnx` | 72 Mo | Manuelle, [`scripts/export_blemish_onnx.py`](../scripts/export_blemish_onnx.py) | [ModelScope damo/cv_unet_skin_retouching_torch](https://www.modelscope.cn/models/damo/cv_unet_skin_retouching_torch) | Apache-2.0 |
-| SegFormer-B5 face parsing | `face_parsing_segformer_b5.onnx` | 340 Mo | Automatique | [jonathandinu/face-parsing](https://huggingface.co/jonathandinu/face-parsing) | Recherche / non commercial (CelebAMask-HQ) |
-| CodeFormer | `codeformer.onnx` | 377 Mo | Automatique | [facefusion-assets](https://github.com/facefusion/facefusion-assets/releases/tag/models-3.0.0) | S-Lab 1.0 (non commercial) |
-| RealPLKSR ×4 | `realplksr_x4_darktable.onnx` | 30 Mo | Automatique | [darktable-org/upscale-realplksr-onnx](https://huggingface.co/darktable-org/upscale-realplksr-onnx) | MIT |
-| FFTformer (bougé), le modèle de Shake Reduction | `fftformer_realblur_j_rapidraw_fp16.onnx` (carte graphique) ou `fftformer_realblur_j_rapidraw.onnx` (processeur) | 38 Mo / 74 Mo | Automatique | [kkkls/FFTformer](https://github.com/kkkls/FFTformer) | MIT |
-| Restormer (mise au point) | `deblur_defocus_restormer.onnx` | 107 Mo | Manuelle, [`scripts/export_deblur_onnx.py`](../scripts/export_deblur_onnx.py) | [swz30/Restormer](https://github.com/swz30/Restormer) | MIT |
+| Modèle                                          | Fichier                                                                                                          | Taille        | Installation                                                                    | Source                                                                                                               | Licence                                    |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| FFHQ-Wrinkle U-Net                              | `ffhq_wrinkle_unet.onnx`                                                                                         | 289 Mo        | Manuelle, [`scripts/export_wrinkle_onnx.py`](../scripts/export_wrinkle_onnx.py) | [rmsandu/ffhq-wrinkle-unet](https://huggingface.co/rmsandu/ffhq-wrinkle-unet)                                        | CC BY-NC-SA 4.0                            |
+| Détecteur de défauts ABPN                       | `abpn_blemish_detection.onnx`                                                                                    | 72 Mo         | Manuelle, [`scripts/export_blemish_onnx.py`](../scripts/export_blemish_onnx.py) | [ModelScope damo/cv_unet_skin_retouching_torch](https://www.modelscope.cn/models/damo/cv_unet_skin_retouching_torch) | Apache-2.0                                 |
+| SegFormer-B5 face parsing                       | `face_parsing_segformer_b5.onnx`                                                                                 | 340 Mo        | Automatique                                                                     | [jonathandinu/face-parsing](https://huggingface.co/jonathandinu/face-parsing)                                        | Recherche / non commercial (CelebAMask-HQ) |
+| CodeFormer                                      | `codeformer.onnx`                                                                                                | 377 Mo        | Automatique                                                                     | [facefusion-assets](https://github.com/facefusion/facefusion-assets/releases/tag/models-3.0.0)                       | S-Lab 1.0 (non commercial)                 |
+| RealPLKSR ×4                                    | `realplksr_x4_darktable.onnx`                                                                                    | 30 Mo         | Automatique                                                                     | [darktable-org/upscale-realplksr-onnx](https://huggingface.co/darktable-org/upscale-realplksr-onnx)                  | MIT                                        |
+| FFTformer (bougé), le modèle de Shake Reduction | `fftformer_realblur_j_rapidraw_fp16.onnx` (carte graphique) ou `fftformer_realblur_j_rapidraw.onnx` (processeur) | 38 Mo / 74 Mo | Automatique                                                                     | [kkkls/FFTformer](https://github.com/kkkls/FFTformer)                                                                | MIT                                        |
+| Restormer (mise au point)                       | `deblur_defocus_restormer.onnx`                                                                                  | 107 Mo        | Manuelle, [`scripts/export_deblur_onnx.py`](../scripts/export_deblur_onnx.py)   | [swz30/Restormer](https://github.com/swz30/Restormer)                                                                | MIT                                        |
 
 **Sur ce PC, les trois modèles à installation manuelle sont déjà en place** : rides, défauts et mise au point (Restormer). Les modèles automatiques se téléchargent à la première utilisation.
 
 Chaque export a été comparé au modèle PyTorch d'origine sur la même entrée :
 
-| Modèle | Écart maximal ONNX / PyTorch |
-|---|---|
-| Rides | 1,5 × 10⁻⁶ |
-| Défauts | 1,4 × 10⁻⁷ |
-| Restormer | 1,2 × 10⁻⁶ |
+| Modèle    | Écart maximal ONNX / PyTorch |
+| --------- | ---------------------------- |
+| Rides     | 1,5 × 10⁻⁶                   |
+| Défauts   | 1,4 × 10⁻⁷                   |
+| Restormer | 1,2 × 10⁻⁶                   |
 
 Les scripts d'export lisent les poids PyTorch en mode `weights_only=True` : seuls les tenseurs sont lus, aucun code contenu dans le fichier n'est exécuté.
 
@@ -93,7 +93,7 @@ L'outil Peau (Effets → **Skin**) corrigeait déjà quatre types de défauts : 
 
 ### 3.1 Rides trouvées par IA
 
-**Ce que ça fait.** Le modèle FFHQ-Wrinkle repère les rides sur chaque visage. Sa carte remplace la détection par courbure de la luminosité pour décider *où* se trouvent les rides. Le calcul existant garde deux rôles :
+**Ce que ça fait.** Le modèle FFHQ-Wrinkle repère les rides sur chaque visage. Sa carte remplace la détection par courbure de la luminosité pour décider _où_ se trouvent les rides. Le calcul existant garde deux rôles :
 
 - trouver la peau de part et d'autre de chaque ride, pour la combler à ce niveau ;
 - écarter les bords d'ombre et de narine, qui ne sont pas des rides.
@@ -104,7 +104,7 @@ L'outil Peau (Effets → **Skin**) corrigeait déjà quatre types de défauts : 
 2. Monter le curseur **Lines** au-dessus de 0.
 3. Activer **Find lines with AI**.
 
-La carte est calculée au premier clic (« Finding the lines »), puis enregistrée avec la retouche. Le curseur de détection **Lines** (section *Detection*) déplace le seuil de la carte.
+La carte est calculée au premier clic (« Finding the lines »), puis enregistrée avec la retouche. Le curseur de détection **Lines** (section _Detection_) déplace le seuil de la carte.
 
 **Implémentation.**
 
@@ -123,7 +123,7 @@ La carte est calculée au premier clic (« Finding the lines »), puis enregistr
 
 ### 3.2 Boutons, grains de beauté, milium par IA
 
-**Ce que ça fait.** Le détecteur de défauts du pipeline de retouche ABPN d'Alibaba, entraîné sur des portraits ordinaires et non sur des photos de dermatologie, marque les boutons, grains de beauté, milium et marques d'acné. Sa carte remplace la forme de la luminosité pour décider *où* sont les défauts. Le soin lui-même reste celui de l'outil : remplacement par l'anneau de peau propre autour, puis remise du grain.
+**Ce que ça fait.** Le détecteur de défauts du pipeline de retouche ABPN d'Alibaba, entraîné sur des portraits ordinaires et non sur des photos de dermatologie, marque les boutons, grains de beauté, milium et marques d'acné. Sa carte remplace la forme de la luminosité pour décider _où_ sont les défauts. Le soin lui-même reste celui de l'outil : remplacement par l'anneau de peau propre autour, puis remise du grain.
 
 **Utilisation.**
 
@@ -153,7 +153,7 @@ Le curseur de détection **Spots** déplace le seuil. Le réglage par défaut re
 
 **Implémentation.** Fonction `sk_apply` dans [`skin.wgsl`](../src-tauri/src/shaders/skin.wgsl).
 
-- La couleur est mesurée **rapportée à la luminosité** (chrominance divisée par la luminance). Une ombre est plus sombre mais garde sa teinte ; une tache est plus brune *pour sa luminosité*. Sans ce rapport, toutes les ombres du visage (orbites, dessous du nez) étaient prises pour des taches : le premier essai l'a montré, et cette version le corrige.
+- La couleur est mesurée **rapportée à la luminosité** (chrominance divisée par la luminance). Une ombre est plus sombre mais garde sa teinte ; une tache est plus brune _pour sa luminosité_. Sans ce rapport, toutes les ombres du visage (orbites, dessous du nez) étaient prises pour des taches : le premier essai l'a montré, et cette version le corrige.
 - Une zone est une tache si elle est à la fois plus brune (moins de bleu, plus de rouge pour sa luminosité) et plus sombre que la peau voisine, aux échelles « bouton » et « joue ».
 - Nouveaux paramètres : `pigment`, `tone` et `thr_pigment`. Ils occupent les trois emplacements de remplissage de la structure `Params`, dont la taille ne change pas.
 
@@ -209,9 +209,9 @@ Comme demandé, les deux méthodes existent **côte à côte** :
 
 **À tester.**
 
-1. Masque Face, parties *Face Skin* : comparer Landmarks, AI parsing et Both sur un visage avec mèches sur le front, barbe ou lunettes. AI parsing doit suivre les mèches et exclure les lunettes.
-2. Parties *Ears*, *Neck* et *Glasses* : avec la méthode Landmarks aussi, elles doivent fonctionner (le modèle est alors chargé automatiquement).
-3. *Lips*, *Eyebrows*, *Eye Whites*, *Iris*, *Teeth*, *Nose* et *Hair* avec AI parsing.
+1. Masque Face, parties _Face Skin_ : comparer Landmarks, AI parsing et Both sur un visage avec mèches sur le front, barbe ou lunettes. AI parsing doit suivre les mèches et exclure les lunettes.
+2. Parties _Ears_, _Neck_ et _Glasses_ : avec la méthode Landmarks aussi, elles doivent fonctionner (le modèle est alors chargé automatiquement).
+3. _Lips_, _Eyebrows_, _Eye Whites_, _Iris_, _Teeth_, _Nose_ et _Hair_ avec AI parsing.
 4. Premier usage : le modèle de 340 Mo se télécharge (vérifier l'affichage), puis les usages suivants sont immédiats.
 5. Outil Peau → Skin found by → AI parsing : le front sous une frange, le bord de la barbe ou la monture de lunettes ne doivent plus être traités comme de la peau.
 6. Photo avec deux ou trois visages, dont un petit.
@@ -225,7 +225,7 @@ Quatre nouveaux outils rejoignent **Liquify** et **Retouch** dans les outils de 
 
 1. Choisir l'outil.
 2. Peindre la zone à traiter.
-3. Au relâchement du pinceau, le calcul part et produit un *patch* : une couche de pixels, limitée à la zone peinte, posée sur l'image avant le développement.
+3. Au relâchement du pinceau, le calcul part et produit un _patch_ : une couche de pixels, limitée à la zone peinte, posée sur l'image avant le développement.
 
 Changer un réglage de l'outil relance le calcul. Le patch se masque, se supprime ou s'efface à la gomme comme les autres.
 
@@ -268,7 +268,7 @@ CodeFormer tourne sur le processeur, pour la robustesse (environ 2 s par visage)
 - **Camera shake** (bougé) : FFTformer, entraîné sur le jeu RealBlur. C'est le modèle de **Shake Reduction**. Il remplace NAFNet, qui rendait du bruit pur sur environ une tuile de peau sur quatre (16 sur 66 lors des essais).
 - **Out of focus** (mise au point manquée) : Restormer, entraîné sur DPDD.
 
-**Utilisation.** Outil **Deblur**, choisir *Blur* : Camera shake ou Out of focus, puis peindre. Deux réglages :
+**Utilisation.** Outil **Deblur**, choisir _Blur_ : Camera shake ou Out of focus, puis peindre. Deux réglages :
 
 - **Blur Size** (0 par défaut) : la largeur du flou. 0 correspond à un flou d'un ou deux pixels, traité en pleine taille. Plus la valeur monte, plus la zone est traitée sur une copie réduite (jusqu'au quart à 100), où le flou retrouve la taille vue à l'entraînement. Seule la correction est remise à l'échelle et ajoutée, ce qui préserve le grain fin de l'image.
 - **Strength** (80 par défaut) : la part de la correction conservée.
@@ -322,7 +322,7 @@ Le prototype Python a été corrigé et validé : trois taches de synthèse rame
 
 1. Mesure de Frangi (crête sombre : forte courbure en travers, presque nulle le long) sur le logarithme de la luminosité, à trois échelles adaptées à la largeur choisie.
 2. Seuil à hystérésis, puis on ne garde que les composantes **longues** (au moins 4 % de la zone, et au moins six fois la largeur) et **minces** (allongement ≥ 6). Les branches et les brindilles sont ainsi écartées.
-3. Le trou est élargi à la largeur du fil plus une marge, puis rempli par *push-pull* (pyramide de moyennes des pixels connus), qui donne un remplissage lisse et sans couture, adapté à un ciel.
+3. Le trou est élargi à la largeur du fil plus une marge, puis rempli par _push-pull_ (pyramide de moyennes des pixels connus), qui donne un remplissage lisse et sans couture, adapté à un ciel.
 
 **À tester.**
 
@@ -391,23 +391,23 @@ Pour chaque problème, noter : la photo (taille, boîtier), l'outil, les réglag
 
 ## 8. Ce qui a été vérifié, et comment
 
-| Vérification | Résultat |
-|---|---|
-| `cargo clippy --all-targets -- -D warnings` (CI GitHub) | Passe sur chaque étape, jusqu'aux réparations au pinceau comprises : tout le code Rust compile, tests compris, sans aucun avertissement. |
-| `cargo fmt --check` (CI) | Les écarts relevés ont été appliqués à chaque étape. |
+| Vérification                                              | Résultat                                                                                                                                          |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cargo clippy --all-targets -- -D warnings` (CI GitHub)   | Passe sur chaque étape, jusqu'aux réparations au pinceau comprises : tout le code Rust compile, tests compris, sans aucun avertissement.          |
+| `cargo fmt --check` (CI)                                  | Les écarts relevés ont été appliqués à chaque étape.                                                                                              |
 | Compilation complète de l'application (`tauri build`, CI) | Lancée par la PR à chaque poussée ; les exécutions intermédiaires ont été annulées pour libérer la file d'attente. Aucun exécutable n'est publié. |
-| Shader `skin.wgsl` | Validé par naga (le compilateur de wgpu) sur la RTX A2000 : les 8 points d'entrée compilent. |
-| TypeScript (`tsc --noEmit`) | Passe. |
-| ESLint | Aucune nouvelle erreur sur les lignes modifiées. Les erreurs `no-explicit-any` qui restent existaient avant. |
-| Prettier | Passe. |
-| Traductions (`npm run i18n:check`) | Passe : 17 langues, formes plurielles comprises. |
-| Exports ONNX | Comparés à PyTorch (écarts en [section 2](#2-les-modèles-et-leur-installation)). |
-| Modèles sur photos réelles (Python, onnxruntime) | Segmentation, CodeFormer, défauts, rides, ×4, NAFNet (remplacé depuis par FFTformer), Restormer : sorties correctes sur des portraits d'exemple. |
-| Taches pigmentaires et teint | Copie numpy du calcul du shader, essayée sur trois portraits ; la première version (ombres prises pour des taches) a été corrigée. |
-| Taches de capteur et fils | Copie numpy des algorithmes sur des ciels de synthèse : taches corrigées à 1–3 niveaux du ciel, fil entièrement rempli. |
-| **Fonctionnement dans RapidRAW** | **Non testé.** |
-| Tests GPU Rust (`skin.rs`) | Compilés par clippy, **non exécutés**. |
-| DirectML (GPU Windows) avec les nouveaux modèles | **Non testé.** CodeFormer est forcé sur le processeur. |
+| Shader `skin.wgsl`                                        | Validé par naga (le compilateur de wgpu) sur la RTX A2000 : les 8 points d'entrée compilent.                                                      |
+| TypeScript (`tsc --noEmit`)                               | Passe.                                                                                                                                            |
+| ESLint                                                    | Aucune nouvelle erreur sur les lignes modifiées. Les erreurs `no-explicit-any` qui restent existaient avant.                                      |
+| Prettier                                                  | Passe.                                                                                                                                            |
+| Traductions (`npm run i18n:check`)                        | Passe : 17 langues, formes plurielles comprises.                                                                                                  |
+| Exports ONNX                                              | Comparés à PyTorch (écarts en [section 2](#2-les-modèles-et-leur-installation)).                                                                  |
+| Modèles sur photos réelles (Python, onnxruntime)          | Segmentation, CodeFormer, défauts, rides, ×4, NAFNet (remplacé depuis par FFTformer), Restormer : sorties correctes sur des portraits d'exemple.  |
+| Taches pigmentaires et teint                              | Copie numpy du calcul du shader, essayée sur trois portraits ; la première version (ombres prises pour des taches) a été corrigée.                |
+| Taches de capteur et fils                                 | Copie numpy des algorithmes sur des ciels de synthèse : taches corrigées à 1–3 niveaux du ciel, fil entièrement rempli.                           |
+| **Fonctionnement dans RapidRAW**                          | **Non testé.**                                                                                                                                    |
+| Tests GPU Rust (`skin.rs`)                                | Compilés par clippy, **non exécutés**.                                                                                                            |
+| DirectML (GPU Windows) avec les nouveaux modèles          | **Non testé.** CodeFormer est forcé sur le processeur.                                                                                            |
 
 ---
 
@@ -431,31 +431,31 @@ Pour chaque problème, noter : la photo (taille, boîtier), l'outil, les réglag
 
 **Backend (Rust).**
 
-| Fichier | Contenu |
-|---|---|
-| `src-tauri/src/masks/face.rs` | Cadrage FFHQ, cartes de rides et de défauts, segmentation et masques à trois méthodes, points d'alignement |
-| `src-tauri/src/effects/skin.rs`, `src-tauri/src/shaders/skin.wgsl` | Rides IA, défauts IA, taches pigmentaires, teint |
-| `src-tauri/src/ai/models.rs` | Nouveaux modèles (téléchargés ou manuels), chargeur des modèles manuels, modèle ×4 |
-| `src-tauri/src/ai/commands.rs` | Commandes de cartes (rides, défauts), méthode des masques de visage, cache de segmentation |
-| `src-tauri/src/ai/jobs.rs` | Méthode des masques de visage dans les tâches en arrière-plan |
-| `src-tauri/src/ai/processing.rs` | Champ `method` des paramètres de masque de visage |
-| `src-tauri/src/ai/upscale.rs`, `src-tauri/src/ai/tiling.rs` | Facteur ×2 / ×4, tuiles du ×4 et du défloutage |
-| `src-tauri/src/retouch/face_restore.rs` (nouveau) | CodeFormer |
-| `src-tauri/src/retouch/repair.rs` (nouveau) | Défloutage, taches de capteur, fils |
-| `src-tauri/src/retouch/inpainting.rs` | Commandes des quatre outils au pinceau |
-| `src-tauri/src/masks/generation.rs` | Les nouveaux outils sont des masques au pinceau |
-| `src-tauri/src/render/cache_utils.rs`, `src-tauri/src/app/settings.rs`, `src-tauri/src/export/geometry.rs`, `src-tauri/src/lib.rs` | Clés de cache, réglages, facteur d'export, enregistrement des commandes |
+| Fichier                                                                                                                            | Contenu                                                                                                    |
+| ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `src-tauri/src/masks/face.rs`                                                                                                      | Cadrage FFHQ, cartes de rides et de défauts, segmentation et masques à trois méthodes, points d'alignement |
+| `src-tauri/src/effects/skin.rs`, `src-tauri/src/shaders/skin.wgsl`                                                                 | Rides IA, défauts IA, taches pigmentaires, teint                                                           |
+| `src-tauri/src/ai/models.rs`                                                                                                       | Nouveaux modèles (téléchargés ou manuels), chargeur des modèles manuels, modèle ×4                         |
+| `src-tauri/src/ai/commands.rs`                                                                                                     | Commandes de cartes (rides, défauts), méthode des masques de visage, cache de segmentation                 |
+| `src-tauri/src/ai/jobs.rs`                                                                                                         | Méthode des masques de visage dans les tâches en arrière-plan                                              |
+| `src-tauri/src/ai/processing.rs`                                                                                                   | Champ `method` des paramètres de masque de visage                                                          |
+| `src-tauri/src/ai/upscale.rs`, `src-tauri/src/ai/tiling.rs`                                                                        | Facteur ×2 / ×4, tuiles du ×4 et du défloutage                                                             |
+| `src-tauri/src/retouch/face_restore.rs` (nouveau)                                                                                  | CodeFormer                                                                                                 |
+| `src-tauri/src/retouch/repair.rs` (nouveau)                                                                                        | Défloutage, taches de capteur, fils                                                                        |
+| `src-tauri/src/retouch/inpainting.rs`                                                                                              | Commandes des quatre outils au pinceau                                                                     |
+| `src-tauri/src/masks/generation.rs`                                                                                                | Les nouveaux outils sont des masques au pinceau                                                            |
+| `src-tauri/src/render/cache_utils.rs`, `src-tauri/src/app/settings.rs`, `src-tauri/src/export/geometry.rs`, `src-tauri/src/lib.rs` | Clés de cache, réglages, facteur d'export, enregistrement des commandes                                    |
 
 **Interface (TypeScript).**
 
-| Fichier | Contenu |
-|---|---|
-| `src/components/adjustments/Effects.tsx` | Outil Peau : nouveaux curseurs et interrupteurs, choix de la méthode |
-| `src/components/adjustments/Details.tsx` | Choix ×2 / ×4 |
-| `src/components/panel/right/MasksPanel.tsx`, `Masks.tsx`, `FacePartsIllustration.tsx` | Méthode et nouvelles parties du masque Face |
-| `src/components/panel/right/AIPanel.tsx`, `src/components/panel/editor/ImageCanvas.tsx`, `src/components/panel/Editor.tsx`, `src/hooks/useAiMasking.ts`, `src/types/masks.ts`, `src/utils/maskNames.ts` | Les quatre outils au pinceau |
-| `src/utils/adjustments.ts`, `src/utils/defaultAdjustments.json` | Nouveaux réglages et leurs valeurs par défaut |
-| `src/i18n/locales/*.json` | Libellés (17 langues) |
+| Fichier                                                                                                                                                                                                 | Contenu                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `src/components/adjustments/Effects.tsx`                                                                                                                                                                | Outil Peau : nouveaux curseurs et interrupteurs, choix de la méthode |
+| `src/components/adjustments/Details.tsx`                                                                                                                                                                | Choix ×2 / ×4                                                        |
+| `src/components/panel/right/MasksPanel.tsx`, `Masks.tsx`, `FacePartsIllustration.tsx`                                                                                                                   | Méthode et nouvelles parties du masque Face                          |
+| `src/components/panel/right/AIPanel.tsx`, `src/components/panel/editor/ImageCanvas.tsx`, `src/components/panel/Editor.tsx`, `src/hooks/useAiMasking.ts`, `src/types/masks.ts`, `src/utils/maskNames.ts` | Les quatre outils au pinceau                                         |
+| `src/utils/adjustments.ts`, `src/utils/defaultAdjustments.json`                                                                                                                                         | Nouveaux réglages et leurs valeurs par défaut                        |
+| `src/i18n/locales/*.json`                                                                                                                                                                               | Libellés (17 langues)                                                |
 
 **Scripts.** `scripts/export_wrinkle_onnx.py`, `scripts/export_blemish_onnx.py`, `scripts/export_deblur_onnx.py`.
 
@@ -469,14 +469,14 @@ Pour chaque problème, noter : la photo (taille, boîtier), l'outil, les réglag
 
 ## 11. Licences
 
-| Composant | Licence | Conséquence |
-|---|---|---|
-| FFHQ-Wrinkle U-Net | CC BY-NC-SA 4.0 | Usage non commercial, ne pas redistribuer avec l'application |
-| SegFormer face parsing (CelebAMask-HQ) | Recherche / non commercial | Idem |
-| CodeFormer | S-Lab License 1.0 | Non commercial |
-| Détecteur ABPN (Alibaba) | Apache-2.0 | Libre |
-| RealPLKSR ×4 (darktable) | MIT | Libre |
-| FFTformer, Restormer | MIT | Libre |
-| Code ajouté à RapidRAW | Licence du dépôt (AGPL-3.0) | — |
+| Composant                              | Licence                     | Conséquence                                                  |
+| -------------------------------------- | --------------------------- | ------------------------------------------------------------ |
+| FFHQ-Wrinkle U-Net                     | CC BY-NC-SA 4.0             | Usage non commercial, ne pas redistribuer avec l'application |
+| SegFormer face parsing (CelebAMask-HQ) | Recherche / non commercial  | Idem                                                         |
+| CodeFormer                             | S-Lab License 1.0           | Non commercial                                               |
+| Détecteur ABPN (Alibaba)               | Apache-2.0                  | Libre                                                        |
+| RealPLKSR ×4 (darktable)               | MIT                         | Libre                                                        |
+| FFTformer, Restormer                   | MIT                         | Libre                                                        |
+| Code ajouté à RapidRAW                 | Licence du dépôt (AGPL-3.0) | —                                                            |
 
 Les poids des modèles ne sont pas dans le dépôt Git : ils sont téléchargés ou installés à part.

@@ -13,14 +13,14 @@ built from the picture as it was when you made it. So everything underneath it h
 
 **Panel strip, right edge of the editor** (top to bottom). Click an icon, or press its key:
 
-| Icon | Panel | Key |
-|---|---|---|
-| Sliders | **Adjustments** | D |
-| Crop frame | **Crop & Transform** | R |
-| Stacked layers | **Masking** | M |
-| Paintbrush | **Inpainting** | K |
-| Swatches | **Presets** | P |
-| Clock | **History** | H |
+| Icon           | Panel                | Key |
+| -------------- | -------------------- | --- |
+| Sliders        | **Adjustments**      | D   |
+| Crop frame     | **Crop & Transform** | R   |
+| Stacked layers | **Masking**          | M   |
+| Paintbrush     | **Inpainting**       | K   |
+| Swatches       | **Presets**          | P   |
+| Clock          | **History**          | H   |
 
 **Left side:** **Metadata** (I) and **Export** (E).
 
@@ -31,6 +31,7 @@ built from the picture as it was when you made it. So everything underneath it h
 Shake Reduction, Black & White, Convert Negative).
 
 **Sections of the Adjustments panel** (scroll down):
+
 - **Basic**: Tone Mapper (Basic / AgX), Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Brightness.
 - **Curves**: L, R, G, B.
 - **Color**: White Balance, Presence (B&W, Vibrance, Saturation), Hue, Color Grading, Color Mixer.
@@ -84,6 +85,7 @@ Keys use the key's **position** on a QWERTY keyboard. On AZERTY, the M key in th
 ## 2. Global look (fast, change it any time)
 
 In **Adjustments → Basic** and **Color**:
+
 - **Basic**:
   - Tone Mapper **AgX**.
   - **Exposure** set for the face.
@@ -95,6 +97,7 @@ In **Adjustments → Basic** and **Color**:
 ## 3. Skin, one automatic pass (the biggest time saver)
 
 In **Adjustments → Effects → Spatial → Skin**:
+
 1. **Skin found by: Both** (landmarks + AI parsing). It is the most precise on hair edges, beards
    and glasses.
 2. Pick the method:
@@ -103,7 +106,7 @@ In **Adjustments → Effects → Spatial → Skin**:
    - **Renewal**, or the **Renew skin automatically** button: damaged skin (acne, texture).
 3. Adjust:
    - **Spots**.
-   - **Redness**: *Half way* looks natural.
+   - **Redness**: _Half way_ looks natural.
    - **Pigment spots** and **Even tone**.
    - **Under eyes**: 40 or less.
    - **Lines**: 30 or less, or the skin looks like plastic.
@@ -115,6 +118,7 @@ In **Adjustments → Effects → Spatial → Skin**:
 ## 4. What the skin pass missed
 
 In **Inpainting** (K), click a tool, then paint on the photo:
+
 - **Heal**: stray hairs, leftover spots. It picks a source by itself; click **Find Another Source**
   if the texture doesn't match.
 - **Clone**: hard edges (hair against the background, a collar, a glasses frame). Heal smears those.
@@ -126,6 +130,7 @@ In **Inpainting** (K), click a tool, then paint on the photo:
 ## 5. AI repairs, only if needed (after steps 1–3)
 
 Also in **Inpainting** (K):
+
 - **Restore Face**: **only** for a soft, small or low-resolution face (group shots, missed focus).
   - Settings: **Fidelity** 70–90 keeps the identity; **Strength** 50–70.
   - On a sharp portrait it replaces the face pixels and hides Superfocus.
@@ -135,17 +140,17 @@ Also in **Inpainting** (K):
 
 ## 6. Face-part masks (the pro step)
 
-In **Masking** (M), add a **Face** mask, set it to *Both*, then pick the part and adjust it:
+In **Masking** (M), add a **Face** mask, set it to _Both_, then pick the part and adjust it:
 
-| Part | Settings |
-|---|---|
-| **Iris & Pupil** | Exposure +0.2, Clarity +10 to +20, Saturation +5. The most effective single change in a portrait. |
-| **Eye Whites** | Exposure +0.1, Saturation −20 (removes redness). Never make them pure white. |
-| **Teeth** | Lower the yellow saturation by about 15, Exposure +0.1. |
-| **Lips** | Saturation +5 to +10. |
-| **Eyebrows / Hair** | A little more Texture or Clarity for definition. |
-| **Face Skin** | Warmth or exposure, without touching hair or clothes. |
-| **Neck / Body Skin** | Match their colour to the face (a classic giveaway when they differ). |
+| Part                 | Settings                                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------------------- |
+| **Iris & Pupil**     | Exposure +0.2, Clarity +10 to +20, Saturation +5. The most effective single change in a portrait. |
+| **Eye Whites**       | Exposure +0.1, Saturation −20 (removes redness). Never make them pure white.                      |
+| **Teeth**            | Lower the yellow saturation by about 15, Exposure +0.1.                                           |
+| **Lips**             | Saturation +5 to +10.                                                                             |
+| **Eyebrows / Hair**  | A little more Texture or Clarity for definition.                                                  |
+| **Face Skin**        | Warmth or exposure, without touching hair or clothes.                                             |
+| **Neck / Body Skin** | Match their colour to the face (a classic giveaway when they differ).                             |
 
 ## 7. Light and shape
 

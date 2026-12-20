@@ -1,4 +1,3 @@
-const SERVICE: &str = "io.github.CyberTimon.RapidRAW.immich";
 const ACCOUNT: &str = "api-key";
 
 #[cfg(any(
@@ -27,9 +26,7 @@ mod store {
                     true
                 }
                 Err(e) => {
-                    log::info!(
-                        "No credential store available, keeping the Immich key in a file: {e}"
-                    );
+                    log::info!("No credential store available: {e}");
                     false
                 }
             }
@@ -37,13 +34,14 @@ mod store {
     }
 
     pub fn with_entry<T: Send + 'static>(
+        service: &'static str,
         f: impl FnOnce(&keyring_core::Entry) -> keyring_core::Result<T> + Send + 'static,
     ) -> Option<keyring_core::Result<T>> {
         std::thread::spawn(move || {
             if !init() {
                 return None;
             }
-            Some(keyring_core::Entry::new(super::SERVICE, super::ACCOUNT).and_then(|e| f(&e)))
+            Some(keyring_core::Entry::new(service, super::ACCOUNT).and_then(|e| f(&e)))
         })
         .join()
         .ok()
@@ -57,9 +55,9 @@ mod store {
     target_os = "windows",
     target_os = "android"
 ))]
-pub fn save(api_key: &str) -> bool {
+pub fn save(service: &'static str, api_key: &str) -> bool {
     let api_key = api_key.to_string();
-    let result = store::with_entry(move |entry| {
+    let result = store::with_entry(service, move |entry| {
         if api_key.is_empty() {
             match entry.delete_credential() {
                 Err(keyring_core::Error::NoEntry) => Ok(()),
@@ -72,7 +70,7 @@ pub fn save(api_key: &str) -> bool {
     match result {
         Some(Ok(())) => true,
         Some(Err(e)) => {
-            log::warn!("Could not store the Immich key in the credential store: {e}");
+            log::warn!("Could not store the key of {service} in the credential store: {e}");
             false
         }
         None => false,
@@ -85,12 +83,12 @@ pub fn save(api_key: &str) -> bool {
     target_os = "windows",
     target_os = "android"
 ))]
-pub fn load() -> Option<String> {
-    match store::with_entry(|entry| entry.get_password())? {
+pub fn load(service: &'static str) -> Option<String> {
+    match store::with_entry(service, |entry| entry.get_password())? {
         Ok(key) => Some(key),
         Err(keyring_core::Error::NoEntry) => None,
         Err(e) => {
-            log::warn!("Could not read the Immich key from the credential store: {e}");
+            log::warn!("Could not read the key of {service} from the credential store: {e}");
             None
         }
     }
@@ -102,7 +100,7 @@ pub fn load() -> Option<String> {
     target_os = "windows",
     target_os = "android"
 )))]
-pub fn save(_api_key: &str) -> bool {
+pub fn save(_service: &'static str, _api_key: &str) -> bool {
     false
 }
 
@@ -112,6 +110,6 @@ pub fn save(_api_key: &str) -> bool {
     target_os = "windows",
     target_os = "android"
 )))]
-pub fn load() -> Option<String> {
+pub fn load(_service: &'static str) -> Option<String> {
     None
 }

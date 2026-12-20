@@ -2492,6 +2492,10 @@
       "deleteEditsDesc": "Verwijdert alle .rrdata-sidecarbestanden in je bibliotheekmappen. Kan niet ongedaan worden gemaakt.",
       "libraryAndWorkspace": "Bibliotheek & werkruimte",
       "limit": "Limiet",
+      "logSave": "Opslaan en versturen",
+      "logSending": "Logboek naar GitHub sturen",
+      "logSendingDesc": "Wordt bij elke start en bij fouten naar een privérepository gestuurd. Het bevat map- en fotonamen.",
+      "logToken": "GitHub-token",
       "modals": {
         "aiDenoiseMessage": "Weet je zeker dat je de AI-ruisonderdrukkingscache wilt wissen?\n\nAfbeeldingen met AI-ruisonderdrukking ingeschakeld moeten opnieuw worden verwerkt, wat per afbeelding enkele minuten kan duren.",
         "aiMapsMessage": "Weet je zeker dat je de diepte- en normal maps wilt wissen?\n\nAfbeeldingen met lensvervaging, mist of herbelichting maken hun maps opnieuw aan wanneer ze weer worden geopend.",
@@ -2539,6 +2543,8 @@
         "cacheSuccess": "Miniatuurcache succesvol gewist.",
         "cleared": "Succesvol gewist.",
         "layoutResetSuccess": "Werkruimte-indeling hersteld naar standaard.",
+        "logSendingOff": "Versturen van het logboek staat uit.",
+        "logSent": "Logboek verstuurd.",
         "sidecarSuccess": "{{count}} sidecar-bestanden succesvol verwijderd.",
         "sidecarSuccess_one": "{{count}} sidecar-bestand succesvol verwijderd.",
         "sidecarSuccess_other": "{{count}} sidecar-bestanden succesvol verwijderd."

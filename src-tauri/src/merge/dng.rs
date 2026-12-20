@@ -171,7 +171,7 @@ impl Entry {
             data.push(0);
         }
         let size = format.bytes_per_component() as usize;
-        if data.is_empty() || data.len() % size != 0 {
+        if data.is_empty() || !data.len().is_multiple_of(size) {
             return None;
         }
         Some(Entry {

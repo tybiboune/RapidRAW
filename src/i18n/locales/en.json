@@ -2492,6 +2492,10 @@
       "deleteEditsDesc": "Removes every .rrdata sidecar in your library folders. Cannot be undone.",
       "libraryAndWorkspace": "Library & Workspace",
       "limit": "Limit",
+      "logSave": "Save and send",
+      "logSending": "Send the log to GitHub",
+      "logSendingDesc": "Sent to a private repository at each start and when something fails. It contains folder and photo names.",
+      "logToken": "GitHub token",
       "modals": {
         "aiDenoiseMessage": "Are you sure you want to clear the AI Denoise cache?\n\nImages with AI Denoise enabled will need to be denoised again, which can take several minutes per image.",
         "aiMapsMessage": "Are you sure you want to clear the depth & normal maps?\n\nImages using Lens Blur, Fog or Relight will regenerate their maps the next time they are opened.",
@@ -2539,6 +2543,8 @@
         "cacheSuccess": "Thumbnail cache cleared successfully.",
         "cleared": "Cleared successfully.",
         "layoutResetSuccess": "Workspace layout reset to default.",
+        "logSendingOff": "Log sending is off.",
+        "logSent": "Log sent.",
         "sidecarSuccess": "{{count}} sidecar files deleted successfully.",
         "sidecarSuccess_one": "{{count}} sidecar file deleted successfully.",
         "sidecarSuccess_other": "{{count}} sidecar files deleted successfully."

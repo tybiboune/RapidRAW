@@ -10,6 +10,7 @@ use image::{
 };
 use serde::Serialize;
 use serde_json::{Value, json};
+use tauri::Manager;
 
 use crate::ai::connector;
 use crate::ai::models::{
@@ -25,6 +26,7 @@ use crate::ai::processing::{
     run_esam3_boxes, run_esam3_decoder, run_esam3_image_encoder, run_esam3_zoomed_decoder,
     run_sam_decoder,
 };
+use crate::ai::watch;
 use crate::app::settings::load_settings;
 use crate::app::state::{AiTaskGuard, AppState, LoadedImage};
 use crate::effects::maps::EffectMapKind;
@@ -232,11 +234,10 @@ fn cached_esam3_features(
         return Ok(cached);
     }
 
-    let mut features = run_esam3_image_encoder(
-        warped_image,
-        &*models.esam3_image_encoder().map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    let encoder = models.esam3_image_encoder().map_err(|e| e.to_string())?;
+    watch::step("reading the photo with the detector");
+    let mut features =
+        run_esam3_image_encoder(warped_image, &encoder).map_err(|e| e.to_string())?;
     features.path_hash = cache_key.to_string();
     let features = Arc::new(features);
 
@@ -420,13 +421,20 @@ fn faces_from_features(
     warped_image: &DynamicImage,
     transform: MaskTransform,
 ) -> Result<FaceAnalysis, String> {
+    let decoder = models.esam3_decoder().map_err(|e| e.to_string())?;
+    let prompt = models.esam3_face_prompt().map_err(|e| e.to_string())?;
+    watch::step("looking for faces");
     let detections = run_esam3_boxes(
-        &*models.esam3_decoder().map_err(|e| e.to_string())?,
+        &decoder,
         features,
-        &*models.esam3_face_prompt().map_err(|e| e.to_string())?,
+        &prompt,
         ESAM3_FACE_ALTERNATIVE_BOX_SCORE,
     )
     .map_err(|e| e.to_string())?;
+    watch::step(format!(
+        "fitting the face points in {} box(es)",
+        detections.len()
+    ));
     analyze_faces(
         warped_image,
         &detections,
@@ -654,7 +662,9 @@ pub(crate) fn keep_the_fullest_faces(
     );
     let mut best = found;
     let mut best_name = "the photo as it is";
+    watch::step("rendering the copies of the photo to find the faces in");
     for (name, copy) in copies.make() {
+        watch::step(format!("looking for faces on the {name} copy"));
         // a copy is only of use in the picture's own frame and size
         if copy.dimensions() != picture.dimensions() {
             log::warn!(
@@ -1434,11 +1444,23 @@ pub async fn generate_full_image_face_map(
     js_adjustments: serde_json::Value,
     path: String,
     method: Option<String>,
-    state: tauri::State<'_, AppState>,
     app_handle: tauri::AppHandle,
 ) -> Result<FaceMaps, String> {
+    watch::watched("Finding the face", watch::STALL_LIMIT, async move {
+        skin_face_maps(js_adjustments, path, method, &app_handle).await
+    })
+    .await
+}
+
+async fn skin_face_maps(
+    js_adjustments: serde_json::Value,
+    path: String,
+    method: Option<String>,
+    app_handle: &tauri::AppHandle,
+) -> Result<FaceMaps, String> {
+    let state = app_handle.state::<AppState>();
     let models = get_or_init_ai_models(
-        &app_handle,
+        app_handle,
         &state.ai_state,
         &state.ai_init_lock,
         AiMaskModel::Face,
@@ -1449,7 +1471,7 @@ pub async fn generate_full_image_face_map(
     let face_method = FaceMethod::from_id(method.as_deref());
     if face_method.needs_parsing(&[FacePart::FaceSkin]) {
         get_or_init_ai_models(
-            &app_handle,
+            app_handle,
             &state.ai_state,
             &state.ai_init_lock,
             AiMaskModel::FaceParsing,
@@ -1458,6 +1480,7 @@ pub async fn generate_full_image_face_map(
         .map_err(|e| e.to_string())?;
     }
 
+    watch::step("preparing the photo for the face detection");
     let loaded_image = get_loaded_image(&state)?;
     // the picture as the effects see it, before any geometry: the map is put back through the warp
     // when it is used, the same way the depth map is
@@ -1467,7 +1490,7 @@ pub async fn generate_full_image_face_map(
         &js_adjustments,
     );
     let copies =
-        DetectionCopies::for_app(&state, &app_handle, &loaded_image, &js_adjustments, false);
+        DetectionCopies::for_app(&state, app_handle, &loaded_image, &js_adjustments, false);
     let analysis = cached_face_analysis(
         &state.ai_state,
         &models,
@@ -1490,6 +1513,7 @@ pub async fn generate_full_image_face_map(
     } else {
         None
     };
+    watch::step("drawing the face skin");
     let mask = compose_face_mask(
         picture,
         &analysis,
@@ -1535,16 +1559,19 @@ pub struct FaceMaps {
 pub async fn generate_full_image_wrinkle_map(
     js_adjustments: serde_json::Value,
     path: String,
-    state: tauri::State<'_, AppState>,
     app_handle: tauri::AppHandle,
 ) -> Result<String, String> {
-    skin_model_map(
-        js_adjustments,
-        path,
-        &state,
-        &app_handle,
-        ManualModel::Wrinkles,
-    )
+    watch::watched("Finding the skin's lines", watch::STALL_LIMIT, async move {
+        let state = app_handle.state::<AppState>();
+        skin_model_map(
+            js_adjustments,
+            path,
+            &state,
+            &app_handle,
+            ManualModel::Wrinkles,
+        )
+        .await
+    })
     .await
 }
 
@@ -1555,16 +1582,19 @@ pub async fn generate_full_image_wrinkle_map(
 pub async fn generate_full_image_blemish_map(
     js_adjustments: serde_json::Value,
     path: String,
-    state: tauri::State<'_, AppState>,
     app_handle: tauri::AppHandle,
 ) -> Result<String, String> {
-    skin_model_map(
-        js_adjustments,
-        path,
-        &state,
-        &app_handle,
-        ManualModel::Blemishes,
-    )
+    watch::watched("Finding the skin's spots", watch::STALL_LIMIT, async move {
+        let state = app_handle.state::<AppState>();
+        skin_model_map(
+            js_adjustments,
+            path,
+            &state,
+            &app_handle,
+            ManualModel::Blemishes,
+        )
+        .await
+    })
     .await
 }
 
@@ -1582,9 +1612,22 @@ pub struct AiSkinRetouchMaps {
 pub async fn generate_ai_skin_retouch(
     js_adjustments: serde_json::Value,
     path: String,
-    state: tauri::State<'_, AppState>,
     app_handle: tauri::AppHandle,
 ) -> Result<AiSkinRetouchMaps, String> {
+    watch::watched(
+        "Retouching the skin with AI",
+        watch::STALL_LIMIT,
+        async move { ai_skin_retouch(js_adjustments, path, &app_handle).await },
+    )
+    .await
+}
+
+async fn ai_skin_retouch(
+    js_adjustments: serde_json::Value,
+    path: String,
+    app_handle: &tauri::AppHandle,
+) -> Result<AiSkinRetouchMaps, String> {
+    let state = app_handle.state::<AppState>();
     // the three models are checked for first: without them there is no point finding the faces
     let mut sessions = Vec::new();
     for model in [
@@ -1593,13 +1636,13 @@ pub async fn generate_ai_skin_retouch(
         ManualModel::RetouchInpaint,
     ] {
         sessions.push(
-            get_or_init_manual_model(&app_handle, &state.ai_state, &state.ai_init_lock, model)
+            get_or_init_manual_model(app_handle, &state.ai_state, &state.ai_init_lock, model)
                 .await
                 .map_err(|e| e.to_string())?,
         );
     }
     let models = get_or_init_ai_models(
-        &app_handle,
+        app_handle,
         &state.ai_state,
         &state.ai_init_lock,
         AiMaskModel::Face,
@@ -1614,7 +1657,7 @@ pub async fn generate_ai_skin_retouch(
     )
     .into_owned();
     let copies =
-        DetectionCopies::for_app(&state, &app_handle, &loaded_image, &js_adjustments, false);
+        DetectionCopies::for_app(&state, app_handle, &loaded_image, &js_adjustments, false);
     let analysis = cached_face_analysis(
         &state.ai_state,
         &models,
@@ -1626,6 +1669,7 @@ pub async fn generate_ai_skin_retouch(
     if analysis.faces.is_empty() {
         return Err(NO_FACES_FOUND.to_string());
     }
+    watch::step("running the retouch models on the faces");
     let maps = tauri::async_runtime::spawn_blocking(move || {
         // the blemishes are looked for where the faces were found, the skin is retouched on the photo
         let seen = analysis.found_on.clone();
@@ -1704,6 +1748,7 @@ async fn skin_model_map(
         .found_on
         .clone()
         .unwrap_or_else(|| Arc::new(source_image));
+    watch::step(format!("running {} on the faces", model.filename()));
     let map = tauri::async_runtime::spawn_blocking(move || {
         let compose = match model {
             ManualModel::Wrinkles => crate::masks::face::compose_wrinkle_map,

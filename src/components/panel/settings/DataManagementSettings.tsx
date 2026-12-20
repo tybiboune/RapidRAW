@@ -2,9 +2,10 @@ import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import clsx from 'clsx';
-import { FolderOpen, Loader2, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
+import { FolderOpen, Loader2, RefreshCw, RotateCcw, Send, Trash2 } from 'lucide-react';
+import Input from '../../ui/Input';
 import Text from '../../ui/Text';
-import { settingTitle, TooltipLabel } from './SettingItem';
+import SettingItem, { settingTitle, TooltipLabel } from './SettingItem';
 import { TextColors, TextVariants, TextWeights } from '../../../types/typography';
 import { AppSettings } from '../../../types/settings';
 import { Invokes } from '../../../types/invokes';
@@ -241,6 +242,50 @@ function LimitBar({
           {t('export.bytes.gb')}
         </Text>
       </label>
+    </div>
+  );
+}
+
+function LogSending({
+  busy,
+  onSave,
+  repository,
+}: {
+  busy?: boolean;
+  onSave(repository: string, token: string): void;
+  repository: string;
+}) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState(repository);
+  const [token, setToken] = useState('');
+
+  return (
+    <div className="mt-3.5 pl-5.5">
+      <SettingItem stacked label={t('settings.data.logSending')} description={t('settings.data.logSendingDesc')}>
+        <div className="flex items-center gap-2">
+          <Input
+            value={draft}
+            placeholder="owner/repository"
+            onChange={(e) => setDraft(e.target.value)}
+            bgClassName="bg-bg-primary"
+          />
+          <Input
+            type="password"
+            value={token}
+            placeholder={t('settings.data.logToken')}
+            onChange={(e) => setToken(e.target.value)}
+            bgClassName="bg-bg-primary"
+          />
+          <ActionButton
+            busy={busy}
+            disabled={!draft.trim() && !repository}
+            icon={<Send size={13} />}
+            onClick={() => onSave(draft.trim(), token.trim())}
+          >
+            {t('settings.data.logSave')}
+          </ActionButton>
+        </div>
+      </SettingItem>
     </div>
   );
 }
@@ -512,6 +557,13 @@ export default function DataManagementSettings({
     setTimeout(refreshUsage, 1000);
   };
 
+  const saveLogSending = (repository: string, token: string) =>
+    run('logs', async () => {
+      const logComputer = await invoke<string>(Invokes.ConnectLogRepository, { repository, token });
+      if (appSettings) await onSettingsChange({ ...appSettings, logComputer, logRepository: repository });
+      return t(repository ? 'settings.data.statuses.logSent' : 'settings.data.statuses.logSendingOff');
+    });
+
   const total = usage ? storageItems.reduce((sum, { key }) => sum + usage[key], 0) : 0;
   const sizeOf = (key: StorageKey) => (usage ? formatBytes(usage[key], t, 1) : '…');
 
@@ -566,6 +618,14 @@ export default function DataManagementSettings({
             limitGb={limitGb}
             onCommit={(newLimitGb) => setLimit(key, limit, newLimitGb)}
             usedBytes={usage?.[key] ?? null}
+          />
+        )}
+        {key === 'logs' && (
+          <LogSending
+            key={appSettings?.logRepository}
+            busy={busy.logs}
+            onSave={saveLogSending}
+            repository={appSettings?.logRepository ?? ''}
           />
         )}
       </Row>

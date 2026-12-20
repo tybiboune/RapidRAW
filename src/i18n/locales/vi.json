@@ -2416,6 +2416,10 @@
       "deleteEditsDesc": "Xoá mọi tệp .rrdata trong các thư mục gốc. Không thể hoàn tác.",
       "libraryAndWorkspace": "Thư viện và không gian làm việc",
       "limit": "Giới hạn",
+      "logSave": "Lưu và gửi",
+      "logSending": "Gửi nhật ký lên GitHub",
+      "logSendingDesc": "Được gửi tới một kho riêng tư mỗi khi khởi động và khi có lỗi. Nhật ký chứa tên thư mục và tên ảnh.",
+      "logToken": "Mã truy cập GitHub",
       "modals": {
         "aiDenoiseMessage": "Bạn có chắc muốn xoá bộ nhớ đệm khử nhiễu AI?\n\nẢnh đang bật khử nhiễu AI sẽ phải khử nhiễu lại, mỗi ảnh có thể mất vài phút.",
         "aiMapsMessage": "Bạn có chắc muốn xoá bản đồ độ sâu và bề mặt?\n\nẢnh dùng Xoá phông ống kính, Sương mù hoặc Chiếu sáng lại sẽ tạo lại bản đồ ở lần mở sau.",
@@ -2463,6 +2467,8 @@
         "cacheSuccess": "Đã xoá bộ nhớ đệm ảnh nhỏ.",
         "cleared": "Đã xoá.",
         "layoutResetSuccess": "Đã đưa bố cục làm việc về mặc định.",
+        "logSendingOff": "Đã tắt gửi nhật ký.",
+        "logSent": "Đã gửi nhật ký.",
         "sidecarSuccess": "Đã xoá {{count}} tệp chỉnh sửa kèm ảnh.",
         "sidecarSuccess_one": "Đã xoá {{count}} tệp chỉnh sửa kèm ảnh.",
         "sidecarSuccess_other": "Đã xoá {{count}} tệp chỉnh sửa kèm ảnh."

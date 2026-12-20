@@ -13,3 +13,4 @@ pub mod shake_reduction;
 pub mod speech;
 pub mod tiling;
 pub mod upscale;
+pub mod watch;

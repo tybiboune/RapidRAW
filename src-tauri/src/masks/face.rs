@@ -249,6 +249,7 @@ fn run_landmarks(
     image: &RgbImage,
     frame: &FaceFrame,
 ) -> Result<(Vec<[f32; 2]>, f32)> {
+    crate::ai::watch::still_working();
     let tensor = frame_tensor(image, frame, LANDMARK_INPUT_SIZE, false, |v| v / 255.0);
     let mut session = session.lock().unwrap();
     let outputs = session.run(ort::inputs![Tensor::from_array(tensor)?])?;
@@ -458,7 +459,6 @@ pub(crate) fn box_report(
 pub struct FittedFace {
     landmarks: Vec<[f32; 2]>,
     center: [f32; 2],
-    angle: f32,
     size: f32,
 }
 
@@ -542,7 +542,6 @@ pub fn fit_faces(
         faces.push(FittedFace {
             landmarks,
             center,
-            angle,
             size,
         });
     }
@@ -1371,6 +1370,7 @@ fn run_face_model(
     size: usize,
     softness: f32,
 ) -> Result<Vec<f32>> {
+    crate::ai::watch::still_working();
     let probabilities: Vec<f32> = {
         let mut session = session.lock().unwrap();
         let outputs = session.run(ort::inputs![Tensor::from_array(tensor)?])?;
@@ -1547,6 +1547,7 @@ fn retouch_fill(
     let mut filled = vec![[0.0f32; 3]; side * side];
     for ty in 0..tiles {
         for tx in 0..tiles {
+            crate::ai::watch::still_working();
             let (ox, oy) = (tx * RETOUCH_TILE, ty * RETOUCH_TILE);
             let mut image = Array4::<f32>::zeros((1, 3, window, window));
             let mut mask = Array4::<f32>::zeros((1, 1, window, window));
