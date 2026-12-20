@@ -69,8 +69,8 @@ Keys use the key's **position** on a QWERTY keyboard. On AZERTY, the M key in th
    made on the noisy picture keeps that noise.
    - **AI Denoise**: pick the **Denoiser**, then set **Amount** and **Detail**.
    - **DxO PhotoLab denoise**: for high ISO. Click **Denoise with DxO**. PhotoLab opens, turns every
-     correction off except the denoise, exports a DNG and closes. RapiderRaw opens that DNG as soon
-     as it is ready, and develops the photo from it.
+     correction off except the denoise, exports a DNG and closes. RapiderRaw then develops the photo
+     from that DNG, with the edits it already has.
      - **Denoise again** redoes it.
      - **Use the original** goes back to the raw.
 3. **Shake Reduction**, only if the whole frame has motion blur.
