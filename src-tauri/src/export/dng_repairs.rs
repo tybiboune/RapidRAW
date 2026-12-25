@@ -9,7 +9,7 @@
 
 use crate::adjustments::negative_conversion;
 use crate::app::settings::AppSettings;
-use crate::decode::as_shot::as_shot;
+use crate::decode::as_shot::{AsShot, as_shot};
 use crate::decode::baseline_exposure::BaselineOptions;
 use crate::decode::formats::is_raw_file;
 use crate::decode::image_loader::prepare_base_image;
@@ -109,14 +109,14 @@ fn camera_from_working(neutral: [f64; 3]) -> Result<Mat3, String> {
 }
 
 /// The picture (working-space linear light, as developed and white balanced) as a DNG whose raw
-/// develop gives it back, with the photo's as-shot white and exposure.
+/// develop gives it back, with the photo's as-shot white, exposure and match to its camera's JPEG.
 pub fn encode_scene_dng(
     picture: &DynamicImage,
-    white: WhiteBalance,
+    shot: &AsShot,
     baseline_exposure: f32,
     metadata: Option<&Metadata>,
 ) -> Result<Vec<u8>, String> {
-    let neutral = as_shot_neutral(white);
+    let neutral = as_shot_neutral(shot.white_balance);
     let to_camera = camera_from_working(neutral)?;
     let rgb = picture.to_rgb32f();
     let (width, height) = rgb.dimensions();
@@ -140,6 +140,8 @@ pub fn encode_scene_dng(
             content: DngContent::Repairs,
             as_shot_neutral: neutral,
             metadata,
+            camera_match: shot.camera_match,
+            finished: shot.finished,
         },
     )
 }
@@ -163,7 +165,7 @@ pub fn encode_repairs_dng(
     let shot = as_shot(path);
     encode_scene_dng(
         &picture,
-        shot.white_balance,
+        &shot,
         shot.exposure
             .compensation(BaselineOptions::from_settings(settings)),
         metadata,
@@ -173,6 +175,7 @@ pub fn encode_repairs_dng(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::decode::camera_match::{CameraMatch, ColorMatch};
     use image::Rgb32FImage;
 
     #[test]
@@ -231,12 +234,31 @@ mod tests {
     #[test]
     fn the_raw_develop_gives_the_picture_back_and_reads_the_as_shot_white() {
         let white = WhiteBalance::from_xy(0.3609, 0.3685); // about 4500 K, a little green
-        let bytes = encode_scene_dng(&picture(), white, 0.35, None).unwrap();
+        let color = ColorMatch {
+            exposure: 0.4,
+            matrix: [[1.1, -0.1, 0.0], [0.05, 0.9, 0.05], [0.0, -0.2, 1.2]],
+        };
+        let camera_match = CameraMatch {
+            basic: color,
+            agx: ColorMatch {
+                exposure: 0.1,
+                ..color
+            },
+            curve: std::array::from_fn(|knot| knot as f32 / 15.0),
+        };
+        let shot = AsShot {
+            white_balance: white,
+            camera_match: Some(camera_match),
+            ..AsShot::reference()
+        };
+        let bytes = encode_scene_dng(&picture(), &shot, 0.35, None).unwrap();
 
-        let (developed, _) =
-            crate::decode::raw_processing::develop_raw_image(&bytes, false, 0.0, 0.0, false, None)
-                .expect("the DNG develops");
-        let developed = developed.to_rgb32f();
+        let developed = crate::decode::raw_processing::develop_raw_image(
+            &bytes, false, 0.0, 0.0, false, true, None,
+        )
+        .expect("the DNG develops");
+        assert_eq!(developed.camera_match, Some(camera_match));
+        let developed = developed.image.to_rgb32f();
         let expected = picture().to_rgb32f();
         for (x, y) in [(10, 10), (40, 10), (10, 30), (40, 30)] {
             let (got, want) = (developed.get_pixel(x, y).0, expected.get_pixel(x, y).0);
@@ -248,9 +270,10 @@ mod tests {
             }
         }
 
-        let (shot, _) =
-            crate::decode::raw_processing::read_as_shot(&bytes, std::path::Path::new("photo.dng"))
-                .unwrap();
+        let source = std::path::Path::new("photo.dng");
+        let stored = crate::decode::raw_processing::read_camera_match(&bytes, source);
+        assert_eq!(stored, Some(camera_match));
+        let (shot, _) = crate::decode::raw_processing::read_as_shot(&bytes, source).unwrap();
         let (x, y) = shot.white_balance.to_xy();
         assert!(
             (x - 0.3609).abs() < 1e-3 && (y - 0.3685).abs() < 1e-3,
@@ -261,5 +284,19 @@ mod tests {
                 .dng_baseline
                 .is_some_and(|baseline| (baseline - 0.35).abs() < 1e-4)
         );
+    }
+
+    #[test]
+    fn the_repairs_of_a_finished_photo_stay_finished() {
+        for finished in [false, true] {
+            let shot = AsShot {
+                finished,
+                ..AsShot::reference()
+            };
+            let bytes = encode_scene_dng(&picture(), &shot, 0.0, None).unwrap();
+            let path = std::path::Path::new("finished.dng");
+            let (read, _) = crate::decode::raw_processing::read_as_shot(&bytes, path).unwrap();
+            assert_eq!(read.finished, finished);
+        }
     }
 }

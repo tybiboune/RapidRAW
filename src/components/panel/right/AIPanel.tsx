@@ -56,12 +56,13 @@ import {
 import { Mask, MaskType, SubMask, SubMaskMode, ToolType, isRepairTool, isStandaloneMask } from '../../../types/masks';
 import { formatMaskTypeName, getSubMaskName } from '../../../utils/maskNames';
 import { Adjustments, AiPatch } from '../../../utils/adjustments';
-import { OPTION_SEPARATOR } from '../../../types/ui';
+import { OPTION_SEPARATOR, Panel } from '../../../types/ui';
 import {
   countPatchesOfType,
   createSubMask,
   initialDrawParameters,
   isStandaloneContainer,
+  MAX_BRUSH_SIZE,
 } from '../../../utils/maskUtils';
 import Text from '../../ui/Text';
 import PanelHeader from '../../ui/PanelHeader';
@@ -69,7 +70,7 @@ import { TEXT_COLOR_KEYS, TextColors, TextVariants, TextWeights } from '../../..
 import { useEditorStore } from '../../../store/useEditorStore';
 import { useProcessStore } from '../../../store/useProcessStore';
 import AiModelDownloadNotice from '../../ui/AiModelDownloadNotice';
-import { useUIStore } from '../../../store/useUIStore';
+import { releaseEscapeHandler, usableActivePanel, useUIStore } from '../../../store/useUIStore';
 import { useEditorActions } from '../../../hooks/useEditorActions';
 import { useAiMasking } from '../../../hooks/useAiMasking';
 import { useCloudUsage } from '../../../hooks/useCloudUsage';
@@ -177,7 +178,7 @@ const BrushTools = ({
       <Slider
         defaultValue={100}
         label={t('editor.ai.brush.size')}
-        max={200}
+        max={MAX_BRUSH_SIZE}
         min={1}
         onChange={(e: any) => onSettingsChange((s: any) => ({ ...s, size: Number(e.target.value) }))}
         step={1}
@@ -254,13 +255,7 @@ const CloneHealControls = ({
         <div className="flex justify-between items-center mb-2">
           <span className="text-sm font-medium text-text-secondary select-none">{t('editor.ai.cloneHeal.mode')}</span>
         </div>
-        <SegmentedControl
-          variant="embedded"
-          className="p-2 bg-card-active rounded-md"
-          options={modes}
-          value={subMask.type}
-          onChange={switchMode}
-        />
+        <SegmentedControl options={modes} value={subMask.type} onChange={switchMode} />
       </div>
       <Slider
         defaultValue={100}
@@ -440,6 +435,7 @@ export default function AIPanel() {
 
   const activeAiTasks = useProcessStore((s) => s.activeAiTasks);
   const setCustomEscapeHandler = useUIStore((s) => s.setCustomEscapeHandler);
+  const isAiEditing = useUIStore((s) => usableActivePanel(s) === Panel.Ai);
 
   const { setAdjustments } = useEditorActions();
   const {
@@ -567,10 +563,10 @@ export default function AIPanel() {
         onSelectSubMask(null);
       }
     };
-    if (activePatchContainerId || renamingId) setCustomEscapeHandler(handler);
-    else setCustomEscapeHandler(null);
-    return () => setCustomEscapeHandler(null);
+    if ((isAiEditing && activePatchContainerId) || renamingId) setCustomEscapeHandler(handler);
+    return () => releaseEscapeHandler(handler);
   }, [
+    isAiEditing,
     activePatchContainerId,
     activeSubMaskId,
     isActiveContainerStandalone,
@@ -623,6 +619,10 @@ export default function AIPanel() {
           subMask.parameters[param.key] = param.defaultValue / (param.multiplier || 1);
         }
       });
+    }
+
+    if (type === Mask.Radial || type === Mask.Rectangle || type === Mask.Pen) {
+      subMask.parameters.feather = 0;
     }
 
     if (type === Mask.Linear && subMask.parameters) {

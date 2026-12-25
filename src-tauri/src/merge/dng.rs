@@ -1,3 +1,4 @@
+use crate::decode::camera_match::CameraMatch;
 use crate::merge::raster::Raster;
 use crate::metadata::tiff_metadata::tags_of_group;
 use crate::render::color_space::WORKING;
@@ -26,6 +27,7 @@ const EXIF_IFD: u16 = 34665;
 const GPS_IFD: u16 = 34853;
 const MAKE: u16 = 271;
 const MODEL: u16 = 272;
+const PRIVATE_DATA: u16 = 50740;
 
 const BYTE: u16 = 1;
 const ASCII: u16 = 2;
@@ -59,6 +61,12 @@ pub struct DngDescription<'a> {
     /// The source photo's EXIF (camera, lens, exposure, date), written into the DNG's own
     /// Exif and GPS directories.
     pub metadata: Option<&'a Metadata>,
+    /// How the photo is matched to its camera's own JPEG. A repairs DNG carries no camera JPEG to match
+    /// again, so it keeps the photo's match for its sidecar's Match Camera to mean the same.
+    pub camera_match: Option<CameraMatch>,
+    /// The photo already has its look (see `AsShot::finished`): raw developers are told to add none. Always so
+    /// for `Rendered`; for `Repairs`, when the photo repaired was itself a finished one.
+    pub finished: bool,
 }
 
 impl DngDescription<'_> {
@@ -71,26 +79,43 @@ impl DngDescription<'_> {
 pub const EXPORT_SOFTWARE: &str = "RapiderRaw";
 const MERGE_SOFTWARE: &str = "RapidRAW";
 
+fn root_tags(file_bytes: &[u8]) -> Option<std::sync::Arc<rawler::formats::tiff::IFD>> {
+    use rawler::decoders::{RawDecodeParams, WellKnownIFD};
+    let source = rawler::rawsource::RawSource::new_from_slice(file_bytes);
+    rawler::get_decoder(&source)
+        .ok()?
+        .ifd(&source, &RawDecodeParams::default(), WellKnownIFD::Root)
+        .ok()?
+}
+
+/// The camera match a repairs DNG keeps of the photo it was made of (see `DngDescription`).
+pub fn stored_camera_match(file_bytes: &[u8]) -> Option<CameraMatch> {
+    let tags = root_tags(file_bytes)?;
+    let private = &tags.get_entry(rawler::tags::DngTag::DNGPrivateData)?.value;
+    let data = private.get_data().ok()?;
+    let json = data
+        .strip_prefix(EXPORT_SOFTWARE.as_bytes())?
+        .strip_prefix(b"\0")?;
+    serde_json::from_slice(json).ok()
+}
+
 /// Whether a DNG was written by a RapiderRaw export (see `EXPORT_SOFTWARE`).
 pub fn is_export_dng(file_bytes: &[u8]) -> bool {
-    use rawler::decoders::{RawDecodeParams, WellKnownIFD};
-    use rawler::rawsource::RawSource;
-    use rawler::tags::TiffCommonTag;
-    let source = RawSource::new_from_slice(file_bytes);
-    let Ok(decoder) = rawler::get_decoder(&source) else {
-        return false;
-    };
-    decoder
-        .ifd(&source, &RawDecodeParams::default(), WellKnownIFD::Root)
-        .ok()
-        .flatten()
-        .and_then(|tags| {
-            tags.get_entry(TiffCommonTag::Software)?
-                .value
-                .as_string()
-                .cloned()
-        })
-        .is_some_and(|software| software.trim_end_matches(char::from(0)) == EXPORT_SOFTWARE)
+    root_text(file_bytes, rawler::tags::TiffCommonTag::Software)
+        .is_some_and(|software| software == EXPORT_SOFTWARE)
+}
+
+/// Whether a DNG holds a finished photo exported here, which is shown as it is (see `AsShot::finished`). Known
+/// by the name of its camera profile, which the exports have written from the start.
+pub fn is_finished_dng(file_bytes: &[u8]) -> bool {
+    root_text(file_bytes, rawler::tags::DngTag::ProfileName)
+        .is_some_and(|profile| profile == RENDERED_PROFILE)
+}
+
+fn root_text(file_bytes: &[u8], tag: impl rawler::tags::TiffTag) -> Option<String> {
+    let tags = root_tags(file_bytes)?;
+    let text = tags.get_entry(tag)?.value.as_string()?;
+    Some(text.trim_end_matches(char::from(0)).to_string())
 }
 
 struct Entry {
@@ -410,11 +435,24 @@ pub fn encode_linear_dng(raster: &Raster, description: &DngDescription) -> Resul
     if rendered {
         entries.extend([
             Entry::bytes(700, rendered_xmp().as_bytes()),
-            Entry::ascii(50936, RENDERED_PROFILE),
             Entry::floats(50940, &rendered_curve()),
             Entry::signed_rationals(51109, &[-headroom_stops]),
+        ]);
+    } else if description.finished {
+        entries.push(Entry::floats(50940, &[0.0, 0.0, 1.0, 1.0]));
+    }
+    if rendered || description.finished {
+        entries.extend([
+            Entry::ascii(50936, RENDERED_PROFILE),
             Entry::longs(51110, &[DEFAULT_BLACK_RENDER_NONE]),
         ]);
+    }
+    if let Some(camera_match) = &description.camera_match {
+        // DNGPrivateData starts with who wrote it, ended by a zero
+        let mut data = [EXPORT_SOFTWARE.as_bytes(), b"\0"].concat();
+        serde_json::to_writer(&mut data, camera_match)
+            .map_err(|e| format!("Failed to store the camera match: {}", e))?;
+        entries.push(Entry::bytes(PRIVATE_DATA, &data));
     }
     if let Some(metadata) = metadata {
         for (pointer, group) in [(EXIF_IFD, ExifTagGroup::EXIF), (GPS_IFD, ExifTagGroup::GPS)] {
@@ -515,6 +553,7 @@ mod tests {
         );
         assert_eq!(text(&tags, 50708), "RapiderRaw");
         assert!(is_export_dng(&rendered_dng(None)));
+        assert!(is_finished_dng(&rendered_dng(None)));
     }
 
     #[test]
@@ -534,6 +573,8 @@ mod tests {
                 content: DngContent::Merge,
                 as_shot_neutral: DngDescription::NEUTRAL,
                 metadata: None,
+                camera_match: None,
+                finished: false,
             },
         )
         .unwrap();
@@ -541,7 +582,7 @@ mod tests {
         assert!(!tags.contains_key(&50940) && !tags.contains_key(&51110));
         assert_eq!(text(&tags, 50708), "RapidRAW Merge");
         assert_eq!(text(&tags, 305), MERGE_SOFTWARE);
-        assert!(!is_export_dng(&bytes));
+        assert!(!is_export_dng(&bytes) && !is_finished_dng(&bytes));
     }
 
     #[test]
@@ -569,9 +610,11 @@ mod tests {
     #[test]
     fn the_app_reads_a_rendered_dng_back_as_the_linear_light_it_holds() {
         let bytes = rendered_dng(None);
-        let (image, _) =
-            crate::decode::raw_processing::develop_raw_image(&bytes, false, 0.0, 0.0, false, None)
-                .expect("the DNG develops");
+        let image = crate::decode::raw_processing::develop_raw_image(
+            &bytes, false, 0.0, 0.0, false, true, None,
+        )
+        .expect("the DNG develops")
+        .image;
         assert_eq!((image.width(), image.height()), (300, 200));
         let expected = OutputColorSpace::Rec2020.curve().decode(ENCODED_GREY);
         let pixel = image.to_rgb32f().get_pixel(150, 100).0;
