@@ -46,7 +46,7 @@ contributors.
   lines are healed from the clean skin around them; the nose, the lips and the eyes are kept out.
 - **One-button skin retouch, three ways** ([docs/SKIN-RETOUCH-METHODS.md](docs/SKIN-RETOUCH-METHODS.md)):
   - **Renewal**: an automated interpretation, worked out with AI, of PiXimperfect's YouTube tutorial
-    _Flawless 1-Min Skin Retouch Action in Photoshop!_ (median base, new pore grain, the original's finest detail),
+    _Flawless 1-Min Skin Retouch Action in Photoshop!_ (median base, new skin texture, the original's finest detail),
     with every value the retoucher judges by eye worked out from the photo
     ([docs/SKIN-RENEWAL.md](docs/SKIN-RENEWAL.md)). It is not affiliated with or endorsed by PiXimperfect;
   - **Natural**: an automatic dodge & burn that evens light and shade and keeps every pore, freckle and the face's

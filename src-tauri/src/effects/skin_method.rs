@@ -1,6 +1,6 @@
 // The one-button skin retouch, done one of several ways, chosen by the owner:
 //   - Renewal: the "one-minute skin retouch" of a Photoshop action (renewal.rs). A median takes the skin down to
-//     an even base and a made-up grain is laid back on. Strong; for skin with a lot wrong with it.
+//     an even base and a made-up skin texture is laid back on. Strong; for skin with a lot wrong with it.
 //   - Natural (dodge & burn): the light and shade of the skin evened out between the size of a pore and the size
 //     of the face's own shapes, the pores themselves never touched (dodge_burn.rs). Subtle; the most natural.
 //   - AI (learned): Alibaba's ABPN, trained on retouched portraits: its spots filled and its skin evened by a
