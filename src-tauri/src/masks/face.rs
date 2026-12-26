@@ -9,6 +9,7 @@ use ort::value::Tensor;
 use rayon::prelude::*;
 
 use crate::ai::guided_filter::fast_color_guided_filter;
+use crate::ai::models::ModelSession;
 
 const LANDMARK_INPUT_SIZE: usize = 256;
 const LANDMARK_COUNT: usize = 478;
@@ -1365,20 +1366,22 @@ fn face_tensor(
 // `softness` of the model's own pixels: the answers come back hard-edged, and a correction that follows a
 // hard edge leaves one.
 fn run_face_model(
-    session: &Mutex<Session>,
+    session: &Mutex<ModelSession>,
     tensor: Array4<f32>,
     size: usize,
     softness: f32,
 ) -> Result<Vec<f32>> {
     crate::ai::watch::still_working();
     let probabilities: Vec<f32> = {
-        let mut session = session.lock().unwrap();
-        let outputs = session.run(ort::inputs![Tensor::from_array(tensor)?])?;
-        outputs[0]
-            .try_extract_array::<f32>()?
-            .iter()
-            .copied()
-            .collect()
+        let input = Tensor::from_array(tensor)?;
+        session.lock().unwrap().run(|session| {
+            let outputs = session.run(ort::inputs![&input])?;
+            Ok(outputs[0]
+                .try_extract_array::<f32>()?
+                .iter()
+                .copied()
+                .collect())
+        })?
     };
     if probabilities.len() != size * size {
         return Err(anyhow::anyhow!(
@@ -1392,7 +1395,11 @@ fn run_face_model(
     Ok(imageops::blur(&grid, softness).into_raw())
 }
 
-fn run_wrinkles(session: &Mutex<Session>, image: &RgbImage, frame: &FaceFrame) -> Result<Vec<f32>> {
+fn run_wrinkles(
+    session: &Mutex<ModelSession>,
+    image: &RgbImage,
+    frame: &FaceFrame,
+) -> Result<Vec<f32>> {
     let tensor = face_tensor(image, frame, WRINKLE_INPUT_SIZE, |rgb| {
         std::array::from_fn(|c| (rgb[c] / 255.0 - IMAGENET_MEAN[c]) / IMAGENET_STD[c])
     });
@@ -1400,7 +1407,7 @@ fn run_wrinkles(session: &Mutex<Session>, image: &RgbImage, frame: &FaceFrame) -
 }
 
 fn run_blemishes(
-    session: &Mutex<Session>,
+    session: &Mutex<ModelSession>,
     image: &RgbImage,
     frame: &FaceFrame,
 ) -> Result<Vec<f32>> {
@@ -1468,7 +1475,7 @@ fn compose_face_map(
 pub fn compose_wrinkle_map(
     image: &DynamicImage,
     analysis: &FaceAnalysis,
-    session: &Mutex<Session>,
+    session: &Mutex<ModelSession>,
     long_side: u32,
 ) -> Result<GrayImage> {
     compose_face_map(image, analysis, long_side, |rgb, face| {
@@ -1484,7 +1491,7 @@ pub fn compose_wrinkle_map(
 pub fn compose_blemish_map(
     image: &DynamicImage,
     analysis: &FaceAnalysis,
-    session: &Mutex<Session>,
+    session: &Mutex<ModelSession>,
     long_side: u32,
 ) -> Result<GrayImage> {
     compose_face_map(image, analysis, long_side, |rgb, face| {
@@ -1529,7 +1536,7 @@ fn retouch_blemish(p: f32) -> f32 {
 /// The spots of one face filled with skin, `side` pixels a side, channels apart, -1..1, from the face cut out
 /// (`crop`) and where to fill (`keep`, 1 to keep).
 fn retouch_fill(
-    session: &Mutex<Session>,
+    session: &Mutex<ModelSession>,
     crop: &Array4<f32>,
     keep: &[f32],
     side: usize,
@@ -1562,16 +1569,15 @@ fn retouch_fill(
                 }
             }
             let out: Vec<f32> = {
-                let mut session = session.lock().unwrap();
-                let outputs = session.run(ort::inputs![
-                    "image" => Tensor::from_array(image)?,
-                    "keep" => Tensor::from_array(mask)?,
-                ])?;
-                outputs["filled"]
-                    .try_extract_array::<f32>()?
-                    .iter()
-                    .copied()
-                    .collect()
+                let (image, keep) = (Tensor::from_array(image)?, Tensor::from_array(mask)?);
+                session.lock().unwrap().run(|session| {
+                    let outputs = session.run(ort::inputs!["image" => &image, "keep" => &keep])?;
+                    Ok(outputs["filled"]
+                        .try_extract_array::<f32>()?
+                        .iter()
+                        .copied()
+                        .collect())
+                })?
             };
             if out.len() != 3 * window * window {
                 return Err(anyhow::anyhow!(
@@ -1595,7 +1601,7 @@ fn retouch_fill(
 
 /// The blend layer of one face, 512 x 512, from the filled face.
 fn retouch_blend(
-    session: &Mutex<Session>,
+    session: &Mutex<ModelSession>,
     filled: &[[f32; 3]],
     side: usize,
 ) -> Result<Vec<[f32; 3]>> {
@@ -1614,13 +1620,15 @@ fn retouch_blend(
         }
     }
     let out: Vec<f32> = {
-        let mut session = session.lock().unwrap();
-        let outputs = session.run(ort::inputs![Tensor::from_array(tensor)?])?;
-        outputs[0]
-            .try_extract_array::<f32>()?
-            .iter()
-            .copied()
-            .collect()
+        let input = Tensor::from_array(tensor)?;
+        session.lock().unwrap().run(|session| {
+            let outputs = session.run(ort::inputs![&input])?;
+            Ok(outputs[0]
+                .try_extract_array::<f32>()?
+                .iter()
+                .copied()
+                .collect())
+        })?
     };
     if out.len() != 3 * n * n {
         return Err(anyhow::anyhow!(
@@ -1641,9 +1649,9 @@ pub fn compose_ai_retouch(
     image: &DynamicImage,
     seen: &DynamicImage,
     analysis: &FaceAnalysis,
-    detector: &Mutex<Session>,
-    blend: &Mutex<Session>,
-    filler: &Mutex<Session>,
+    detector: &Mutex<ModelSession>,
+    blend: &Mutex<ModelSession>,
+    filler: &Mutex<ModelSession>,
     long_side: u32,
 ) -> Result<AiRetouchMaps> {
     let (width, height) = image.dimensions();
@@ -1819,18 +1827,24 @@ pub struct FaceParsing {
     faces: Vec<ParsedFace>,
 }
 
-fn run_parser(session: &Mutex<Session>, image: &RgbImage, frame: &FaceFrame) -> Result<Vec<f32>> {
+fn run_parser(
+    session: &Mutex<ModelSession>,
+    image: &RgbImage,
+    frame: &FaceFrame,
+) -> Result<Vec<f32>> {
     let tensor = face_tensor(image, frame, PARSER_INPUT_SIZE, |rgb| {
         std::array::from_fn(|c| (rgb[c] / 255.0 - IMAGENET_MEAN[c]) / IMAGENET_STD[c])
     });
     let mut shares: Vec<f32> = {
-        let mut session = session.lock().unwrap();
-        let outputs = session.run(ort::inputs![Tensor::from_array(tensor)?])?;
-        outputs[0]
-            .try_extract_array::<f32>()?
-            .iter()
-            .copied()
-            .collect()
+        let input = Tensor::from_array(tensor)?;
+        session.lock().unwrap().run(|session| {
+            let outputs = session.run(ort::inputs![&input])?;
+            Ok(outputs[0]
+                .try_extract_array::<f32>()?
+                .iter()
+                .copied()
+                .collect())
+        })?
     };
     let plane = PARSER_OUTPUT_SIZE * PARSER_OUTPUT_SIZE;
     if shares.len() != PARSER_CLASSES * plane {
@@ -1860,7 +1874,7 @@ fn run_parser(session: &Mutex<Session>, image: &RgbImage, frame: &FaceFrame) -> 
 pub fn parse_faces(
     image: &DynamicImage,
     analysis: &FaceAnalysis,
-    session: &Mutex<Session>,
+    session: &Mutex<ModelSession>,
 ) -> Result<FaceParsing> {
     let rgb = image.to_rgb8();
     let faces = analysis

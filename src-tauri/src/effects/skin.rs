@@ -1184,10 +1184,11 @@ mod tests {
                 settings.raw_highlight_compression.unwrap_or(2.5),
                 settings.raw_preprocessing_color_nr.unwrap_or(0.5),
                 settings.remove_hot_pixels.unwrap_or(true),
+                false,
                 None,
             )
             .unwrap()
-            .0
+            .image
         } else {
             image::load_from_memory(&bytes).unwrap()
         };

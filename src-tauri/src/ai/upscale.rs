@@ -52,7 +52,7 @@ static CACHE: BaseCache = BaseCache::new(
     "AI upscale",
 );
 
-type Session = Arc<Mutex<ort::session::Session>>;
+type Session = Arc<Mutex<crate::ai::models::ModelSession>>;
 
 pub fn initialize_cache_dir(cache_dir: &Path) {
     CACHE.initialize_dir(cache_dir);
@@ -230,7 +230,7 @@ fn refresh_changed(
     after: &Rgb32FImage,
     upscale: &Upscale,
     scale: u32,
-    on_progress: &(dyn Fn(f32) + Sync),
+    on_progress: &(dyn Fn(f32) -> bool + Sync),
 ) -> Result<Rgb32FImage, String> {
     let (w, h) = after.dimensions();
     let (bw, bh) = (w.div_ceil(REFRESH_BLOCK), h.div_ceil(REFRESH_BLOCK));
@@ -307,7 +307,7 @@ fn run_with_content(
     tag: Option<u64>,
     adjustments: &serde_json::Value,
     session: &Session,
-    on_progress: &(dyn Fn(f32) + Sync),
+    on_progress: &(dyn Fn(f32) -> bool + Sync),
 ) -> Result<Rgb32FImage, String> {
     let plain_input = input_for(base, path, input, plan.steady)?;
     let Some(_) = tag else {
@@ -744,7 +744,7 @@ fn run_upscaler(
     input: &Rgb32FImage,
     session: &Session,
     factor: u32,
-    on_progress: &(dyn Fn(f32) + Sync),
+    on_progress: &(dyn Fn(f32) -> bool + Sync),
 ) -> Result<Rgb32FImage, String> {
     let (w, h) = input.dimensions();
     let mut encoded = input.clone();
@@ -800,7 +800,7 @@ fn run_superfocus(
     input: &Rgb32FImage,
     session: &Session,
     factor: u32,
-    on_progress: &(dyn Fn(f32) + Sync),
+    on_progress: &(dyn Fn(f32) -> bool + Sync),
 ) -> Result<Rgb32FImage, String> {
     let mut out = superfocus_bands(input, &|p| on_progress(p * 0.95), &|piece, progress| {
         run_upscaler(piece, session, factor, progress)
@@ -925,11 +925,12 @@ fn blur(src: &[f32], dst: &mut [f32], scratch: &mut [f32], w: usize, h: usize, k
     });
 }
 
-type Upscale<'a> = dyn Fn(&Rgb32FImage, &(dyn Fn(f32) + Sync)) -> Result<Rgb32FImage, String> + 'a;
+type Upscale<'a> =
+    dyn Fn(&Rgb32FImage, &(dyn Fn(f32) -> bool + Sync)) -> Result<Rgb32FImage, String> + 'a;
 
 fn superfocus_bands(
     input: &Rgb32FImage,
-    on_progress: &(dyn Fn(f32) + Sync),
+    on_progress: &(dyn Fn(f32) -> bool + Sync),
     upscale: &Upscale,
 ) -> Result<Rgb32FImage, String> {
     let (w, h) = input.dimensions();
@@ -963,7 +964,7 @@ fn run(
     input: &Rgb32FImage,
     session: &Session,
     plan: Plan,
-    on_progress: &(dyn Fn(f32) + Sync),
+    on_progress: &(dyn Fn(f32) -> bool + Sync),
 ) -> Result<Rgb32FImage, String> {
     if plan.keep_size {
         run_superfocus(input, session, plan.factor, on_progress)
@@ -1040,12 +1041,11 @@ pub fn ensure_generated(
     }
 }
 
-// The size is not known here, so a picture asked to go four times is taken as done when either factor
-// is there: one too big for four is only ever made at two. Superfocus always runs the network asked for.
-pub fn has_cached_entry(path: &str, adjustments: &serde_json::Value) -> bool {
-    let source = source_string(path);
+// The size is not known here, so a picture asked to go four times may be made at either factor: one too big
+// for four is only ever made at two. Superfocus always runs the network asked for.
+fn wanted_plans(adjustments: &serde_json::Value) -> Vec<Plan> {
     let steady = shake_reduction::is_enabled(adjustments);
-    let plans: Vec<Plan> = if superfocus(adjustments) {
+    if superfocus(adjustments) {
         vec![plan(adjustments, (0, 0))]
     } else if requested_factor(adjustments) == 4 {
         [4, 2]
@@ -1061,9 +1061,13 @@ pub fn has_cached_entry(path: &str, adjustments: &serde_json::Value) -> bool {
             keep_size: false,
             steady,
         }]
-    };
+    }
+}
+
+pub fn has_cached_entry(path: &str, adjustments: &serde_json::Value) -> bool {
+    let source = source_string(path);
     let tag = content_tag(adjustments);
-    plans.into_iter().any(|plan| {
+    wanted_plans(adjustments).into_iter().any(|plan| {
         inputs(adjustments)
             .into_iter()
             .all(|input| CACHE.has_entry(&content_key(path, input, plan, tag), &source))
@@ -1090,6 +1094,26 @@ pub fn is_generating(path: &str) -> bool {
                 })
             })
         })
+}
+
+pub fn wanted_keys(path: &str, adjustments: &serde_json::Value) -> Vec<String> {
+    if !is_enabled(adjustments) {
+        return Vec::new();
+    }
+    let tag = content_tag(adjustments);
+    let plans = wanted_plans(adjustments);
+    inputs(adjustments)
+        .into_iter()
+        .flat_map(|input| {
+            plans
+                .iter()
+                .map(move |&plan| content_key(path, input, plan, tag))
+        })
+        .collect()
+}
+
+pub fn cancel(path: &str, keys: Option<&[String]>) {
+    CACHE.cancel(path, keys);
 }
 
 pub fn generate_for_base(
@@ -1159,7 +1183,7 @@ mod tests {
     #[test]
     fn superfocus_bands_meet_without_a_seam() {
         let input = picture(97, 3 * SUPERFOCUS_BAND + 41);
-        let enlarge = |piece: &Rgb32FImage, _: &(dyn Fn(f32) + Sync)| {
+        let enlarge = |piece: &Rgb32FImage, _: &(dyn Fn(f32) -> bool + Sync)| {
             Ok(imageops::resize(
                 piece,
                 piece.width() * 4,
@@ -1167,7 +1191,7 @@ mod tests {
                 FilterType::Triangle,
             ))
         };
-        let out = superfocus_bands(&input, &|_| {}, &enlarge).unwrap();
+        let out = superfocus_bands(&input, &|_| true, &enlarge).unwrap();
         assert_eq!(out.dimensions(), input.dimensions());
         let worst = out
             .as_raw()
@@ -1197,7 +1221,7 @@ mod tests {
             }
         }
         // each output pixel from a 3x3 neighbourhood, so the border of a piece would show if done wrong
-        let enlarge = |piece: &Rgb32FImage, _: &(dyn Fn(f32) + Sync)| {
+        let enlarge = |piece: &Rgb32FImage, _: &(dyn Fn(f32) -> bool + Sync)| {
             let blurred = imageops::blur(piece, 1.0);
             Ok(imageops::resize(
                 &blurred,
@@ -1206,14 +1230,14 @@ mod tests {
                 FilterType::Nearest,
             ))
         };
-        let whole_before = enlarge(&before, &|_| {}).unwrap();
-        let whole_after = enlarge(&after, &|_| {}).unwrap();
+        let whole_before = enlarge(&before, &|_| true).unwrap();
+        let whole_after = enlarge(&after, &|_| true).unwrap();
         let calls = std::sync::atomic::AtomicUsize::new(0);
-        let counted = |piece: &Rgb32FImage, p: &(dyn Fn(f32) + Sync)| {
+        let counted = |piece: &Rgb32FImage, p: &(dyn Fn(f32) -> bool + Sync)| {
             calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             enlarge(piece, p)
         };
-        let out = refresh_changed(whole_before, &before, &after, &counted, 2, &|_| {}).unwrap();
+        let out = refresh_changed(whole_before, &before, &after, &counted, 2, &|_| true).unwrap();
         let worst = out
             .as_raw()
             .iter()

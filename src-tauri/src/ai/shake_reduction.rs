@@ -14,7 +14,7 @@ use tauri::Manager;
 
 pub const SHARPEN_RADIUS: f32 = 1.0;
 
-const MODEL_TAG: &str = "fftformer-v12";
+const MODEL_TAG: &str = "fftformer-v13";
 const GAMMA: f32 = 2.2;
 const COLOUR_RADIUS: usize = 2;
 const CONTRAST_RADIUS: usize = 8;
@@ -42,7 +42,7 @@ static CACHE: BaseCache = BaseCache::new(
     "Shake reduction",
 );
 
-type Session = Mutex<ort::session::Session>;
+type Session = Mutex<crate::ai::models::ModelSession>;
 
 pub fn initialize_cache_dir(cache_dir: &Path) {
     CACHE.initialize_dir(cache_dir);
@@ -402,7 +402,7 @@ fn run_shake_reduction(
     base: &DynamicImage,
     is_linear: bool,
     session: &Session,
-    on_progress: &(dyn Fn(f32) + Sync),
+    on_progress: &(dyn Fn(f32) -> bool + Sync),
 ) -> Result<Rgb32FImage, String> {
     let source = base.to_rgb32f();
     if is_linear {
@@ -416,7 +416,7 @@ fn run_shake_reduction(
 fn steady_linear(
     mut source: Rgb32FImage,
     session: &Session,
-    on_progress: &(dyn Fn(f32) + Sync),
+    on_progress: &(dyn Fn(f32) -> bool + Sync),
 ) -> Result<Rgb32FImage, String> {
     let full_width = source.width() as usize;
     let gain = exposure_gain(&source);
@@ -495,6 +495,17 @@ pub fn has_cached_entry(path: &str) -> bool {
 
 pub fn is_generating(path: &str) -> bool {
     CACHE.is_pending(&key(path))
+}
+
+pub fn wanted_keys(path: &str, adjustments: &serde_json::Value) -> Vec<String> {
+    is_enabled(adjustments)
+        .then(|| key(path))
+        .into_iter()
+        .collect()
+}
+
+pub fn cancel(path: &str, keys: Option<&[String]>) {
+    CACHE.cancel(path, keys);
 }
 
 pub fn generate_for_base(

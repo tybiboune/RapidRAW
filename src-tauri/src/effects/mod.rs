@@ -12,3 +12,4 @@ pub mod relight;
 pub mod renewal;
 pub mod skin;
 pub mod skin_method;
+pub mod viewpoint;

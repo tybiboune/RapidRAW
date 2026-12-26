@@ -12,9 +12,12 @@
 //   - the blur radius is the smallest that has evened the skin out, as long as its real structure (the nose,
 //     the lip line, the beard's edge) is still there;
 //   - the median is Photoshop's: the middle value of each channel over a round neighbourhood, at full size;
-//   - the fine texture is the tutorial's, scaled to the face: noise blurred 1.8 px on a face about 2650 px
-//     wide, at the strength his finished picture shows, laid on in Overlay; the High Pass has the same radius
-//     and goes on in Linear Light at 72 %, as in the tutorial;
+//   - the fine texture is not the tutorial's blurred noise but a relief built like skin (small cells parted by
+//     fine furrows, faint pores, lit from above), scaled to the face, as strong as the face's own finest detail
+//     asks for, laid on in Overlay: on smooth skin, which has hardly any pores of its own to lay back over it,
+//     blurred noise looked like the noise it is;
+//   - the High Pass has the tutorial's radius, 1.8 px on a face about 2650 px wide, and goes on in Linear Light
+//     at 72 %, as in the tutorial;
 //   - the original's detail is soft-clipped near the skin's usual grain, so a bump's bright tip, a blemish's
 //     rim or a hair is not carried across as "texture";
 //   - the shadows left alone are taken from the skin's own tones; the shine is renewed like the rest, since
@@ -71,11 +74,17 @@ fn texture_gain(adjustments: &serde_json::Value) -> f32 {
     (adjustments["skinRenewalTexture"].as_f64().unwrap_or(50.0) as f32 / 50.0).clamp(0.0, 2.0)
 }
 
+/// Counts up each time the renewal comes to give another picture for the same settings. Superfocus and the
+/// upscaler keep their results on disk: without it, a picture they made with an older renewal would stay.
+/// 2: the made-up texture became a relief of cells and pores instead of blurred noise.
+const LOOK_VERSION: u32 = 2;
+
 /// What the renewal depends on besides its amount, for the caches that must notice a change.
 pub fn hash_inputs(adjustments: &serde_json::Value, hasher: &mut DefaultHasher, with_map: bool) {
     let on = is_enabled(adjustments);
     on.hash(hasher);
     if on {
+        LOOK_VERSION.hash(hasher);
         adjustments["skinRenewal"].to_string().hash(hasher);
         adjustments["skinRenewalTexture"].to_string().hash(hasher);
         if with_map {
@@ -244,14 +253,24 @@ pub(super) fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
 /// The "OG texture" layer's opacity in the tutorial ("72 to 74 %").
 const DETAIL_OPACITY: f32 = 0.72;
 
-/// The made-up grain's blur, and the High Pass radius, as a share of the face's width: the tutorial's 1.8 px
-/// on a face about 2650 px wide.
-const GRAIN_PER_FACE: f32 = 1.8 / 2650.0;
+/// The High Pass radius, as a share of the face's width: the tutorial's 1.8 px on a face about 2650 px wide.
+const DETAIL_PER_FACE: f32 = 1.8 / 2650.0;
 
-/// The made-up grain's deviation from its 50 % grey, in the gamma-coded copy, at Texture 50: what the
-/// tutorial's finished picture shows (about 3.6 levels of 255). Copying the grain of the face's own cleanest
-/// skin made it far too faint on soft pictures.
-const GRAIN_STRENGTH: f32 = 0.014;
+/// The made-up relief's deviation from 50 % grey, in the gamma-coded copy, against the skin's own usual finest
+/// detail, at Texture 50: enough to bring back the texture the median took, and no more.
+const RELIEF_PER_DETAIL: f32 = 1.8;
+
+/// The most the relief deviates: what the tutorial's finished picture shows, about 3.6 levels of 255. A noisy
+/// picture's detail is noise, and would ask for more.
+const RELIEF_MAX: f32 = 0.014;
+
+/// The least, so that skin with next to no detail of its own (a soft picture) does not come out like wax.
+const RELIEF_MIN: f32 = 0.3 * RELIEF_MAX;
+
+/// How strong the made-up relief is for skin whose usual finest detail is `s_detail`.
+fn relief_strength(s_detail: f32) -> f32 {
+    (RELIEF_PER_DETAIL * s_detail).clamp(RELIEF_MIN, RELIEF_MAX)
+}
 
 /// Where the original's detail is soft-clipped, in the skin's usual detail: above it, a bump's bright tip or a
 /// blemish's rim is brought down to grain. At 2.5 the bumps on a nose and the pebbles of a shiny cheek came
@@ -485,9 +504,15 @@ pub(super) fn gradient(p: &Plane) -> Plane {
 
 /// Gaussian noise, the same every time: a made-up skin texture must not change from one render to the next.
 pub(super) fn white_noise(w: usize, h: usize) -> Plane {
+    seeded_noise(w, h, 0)
+}
+
+/// `white_noise`, a different field for each `seed`.
+fn seeded_noise(w: usize, h: usize, seed: u64) -> Plane {
     let mut v = vec![0.0f32; w * h];
     v.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-        let mut s = 0x9E37_79B9_7F4A_7C15u64 ^ (y as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let line = y as u64 + (seed << 32);
+        let mut s = 0x9E37_79B9_7F4A_7C15u64 ^ line.wrapping_mul(0xBF58_476D_1CE4_E5B9);
         let mut next = || {
             s ^= s << 13;
             s ^= s >> 7;
@@ -500,6 +525,180 @@ pub(super) fn white_noise(w: usize, h: usize) -> Plane {
         }
     });
     Plane { w, h, v }
+}
+
+/// Three numbers from 0 to 1 that belong to one cell of a grid, the same every time.
+fn cell_numbers(cx: i64, cy: i64, seed: u64) -> [f32; 3] {
+    let mut s = (cx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (cy as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ seed.wrapping_mul(0x1656_67B1_9E37_79F9);
+    std::array::from_fn(|_| {
+        s = s.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = s;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
+    })
+}
+
+/// The numbers of every cell of a grid of `size` pixels over a picture, and of `margin` more cells around it.
+struct CellGrid {
+    margin: i64,
+    across: i64,
+    down: i64,
+    cells: Vec<[f32; 3]>,
+}
+
+impl CellGrid {
+    fn new(w: usize, h: usize, size: f32, margin: i64, seed: u64) -> CellGrid {
+        let across = (w as f32 / size) as i64 + 1 + 2 * margin;
+        let down = (h as f32 / size) as i64 + 1 + 2 * margin;
+        let cells = (0..across * down)
+            .into_par_iter()
+            .map(|i| cell_numbers(i % across - margin, i / across - margin, seed))
+            .collect();
+        CellGrid {
+            margin,
+            across,
+            down,
+            cells,
+        }
+    }
+
+    fn at(&self, cx: i64, cy: i64) -> [f32; 3] {
+        let x = (cx + self.margin).clamp(0, self.across - 1);
+        let y = (cy + self.margin).clamp(0, self.down - 1);
+        self.cells[(y * self.across + x) as usize]
+    }
+}
+
+/// Noise blurred by `sigma`, with a deviation of about 1. A wide one is made small and enlarged.
+fn soft_noise(w: usize, h: usize, sigma: f32, seed: u64) -> Plane {
+    let step = (sigma / 2.0).floor().max(1.0);
+    let small = |len: usize| ((len as f32 / step).ceil() as usize).max(1);
+    let sigma = sigma / step;
+    let gain = 2.0 * std::f32::consts::PI.sqrt() * sigma;
+    let noise = gauss(&seeded_noise(small(w), small(h), seed), sigma).map(|v| v * gain);
+    if step > 1.0 {
+        upsample(&noise, w, h)
+    } else {
+        noise
+    }
+}
+
+/// The plateaus of skin about `size` pixels wide: 1 on them, down to 0 in the furrows between them.
+fn skin_cells(w: usize, h: usize, size: f32, seed: u64) -> Plane {
+    // bent a little, so the furrows are not straight lines
+    let bend = 0.35 * size;
+    let (bx, by) = (
+        soft_noise(w, h, 0.9 * size, seed + 1),
+        soft_noise(w, h, 0.9 * size, seed + 2),
+    );
+    // the bend can reach a cell or two past the picture
+    let grid = CellGrid::new(w, h, size, 4, seed);
+    let mut v = vec![0.0f32; w * h];
+    v.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (x, o) in row.iter_mut().enumerate() {
+            let i = y * w + x;
+            let (px, py) = (
+                (x as f32 + bend * bx.v[i]) / size,
+                (y as f32 + bend * by.v[i]) / size,
+            );
+            let (cx, cy) = (px.floor() as i64, py.floor() as i64);
+            let (mut nearest, mut second) = (f32::MAX, f32::MAX);
+            for gy in cy - 1..=cy + 1 {
+                for gx in cx - 1..=cx + 1 {
+                    let [u, t, _] = grid.at(gx, gy);
+                    let d = (gx as f32 + u - px).powi(2) + (gy as f32 + t - py).powi(2);
+                    if d < nearest {
+                        second = nearest;
+                        nearest = d;
+                    } else if d < second {
+                        second = d;
+                    }
+                }
+            }
+            let to_furrow = second.sqrt() - nearest.sqrt();
+            *o = 1.0 - (-(to_furrow / 0.22).powi(2)).exp();
+        }
+    });
+    Plane { w, h, v }
+}
+
+/// How deep in a pore each place is, 0 to 1: one pore for each square of a grid, of uneven size and depth.
+fn skin_pores(w: usize, h: usize, face: f32, seed: u64) -> Plane {
+    let size = 0.0068 * face;
+    let grid = CellGrid::new(w, h, size, 1, seed);
+    let mut v = vec![0.0f32; w * h];
+    v.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (x, o) in row.iter_mut().enumerate() {
+            let (px, py) = (x as f32 / size, y as f32 / size);
+            let (cx, cy) = (px.floor() as i64, py.floor() as i64);
+            let mut depth = 0.0;
+            for gy in cy - 1..=cy + 1 {
+                for gx in cx - 1..=cx + 1 {
+                    let [u, t, kind] = grid.at(gx, gy);
+                    // mostly small ones, a few twice as wide
+                    let sigma = ((0.0006 + 0.0005 * kind.powi(3)) * face).max(0.6);
+                    let d = (gx as f32 + u - px).powi(2) + (gy as f32 + t - py).powi(2);
+                    // the depth from the finer digits of the same number, so it does not go with the size
+                    let deep = 0.4 + 0.6 * (kind * 64.0).fract();
+                    depth += deep * (-d * size * size / (2.0 * sigma * sigma)).exp();
+                }
+            }
+            *o = depth.min(1.0);
+        }
+    });
+    Plane { w, h, v }
+}
+
+fn deviation(p: &Plane) -> f32 {
+    let n = p.v.len() as f64;
+    let mean = p.v.par_iter().map(|&v| v as f64).sum::<f64>() / n;
+    let var =
+        p.v.par_iter()
+            .map(|&v| (v as f64 - mean).powi(2))
+            .sum::<f64>()
+            / n;
+    (var.sqrt() as f32).max(1e-9)
+}
+
+/// The made-up fine texture of skin on a face `face` pixels wide, around 0 with a deviation of 1: small cells of
+/// two sizes parted by fine furrows, with faint pores, as light from above shows them. The same every time.
+fn skin_relief(w: usize, h: usize, face: f32) -> Plane {
+    let cells = skin_cells(w, h, (0.0030 * face).max(1.5), 11)
+        .zip(&skin_cells(w, h, (0.0052 * face).max(2.5), 21), |a, b| {
+            0.55 * a + 0.45 * b
+        });
+    let height = gauss(&cells, (0.00035 * face).max(0.45))
+        .zip(&skin_pores(w, h, face, 31), |c, p| c - 0.32 * p);
+    // the side of a cell that looks up, and a little to the left, is lit
+    let mut lit = Plane {
+        w,
+        h,
+        v: vec![0.0f32; w * h],
+    };
+    lit.v.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        let (up, down) = (y.saturating_sub(1), (y + 1).min(h - 1));
+        for (x, o) in row.iter_mut().enumerate() {
+            let (left, right) = (x.saturating_sub(1), (x + 1).min(w - 1));
+            let dx = height.v[y * w + right] - height.v[y * w + left];
+            let dy = height.v[down * w + x] - height.v[up * w + x];
+            *o = 0.6 * dx + 0.8 * dy;
+        }
+    });
+    let open = height.zip(&gauss(&height, 0.0045 * face), |a, b| a - b);
+    let (open_dev, lit_dev) = (deviation(&open), deviation(&lit));
+    // a furrow or a pore never stands out like a black dot, and skin is not as rough everywhere
+    let patches = soft_noise(w, h, 0.02 * face, 41);
+    let relief = open
+        .zip(&lit, |o, l| {
+            2.0 * (0.5 * (o / open_dev + 0.55 * l / lit_dev)).tanh()
+        })
+        .zip(&patches, |t, p| t * (1.0 + 0.2 * p.clamp(-1.5, 1.5)));
+    let relief = relief.zip(&gauss(&relief, 0.006 * face), |a, b| a - b);
+    let dev = deviation(&relief);
+    relief.map(|v| v / dev)
 }
 
 /// The narrowest high pass the grain is measured through, in pixels: wider than the coarsest grain used (4 px).
@@ -1170,25 +1369,10 @@ fn build_within(
     } else {
         clean
     };
-    // the grain's blur, the tutorial's scaled to this face, and, by the tutorial's rule, the High Pass radius
-    // too: "the exact number you chose for the Gaussian blur"
-    let sig_tex = (GRAIN_PER_FACE * face).clamp(0.5, 4.0);
-    let noise = gauss(&white_noise(w, h), sig_tex);
-    let (nm, nv) = {
-        let n = noise.v.len() as f64;
-        let mean = noise.v.iter().map(|&v| v as f64).sum::<f64>() / n;
-        let var = noise
-            .v
-            .iter()
-            .map(|&v| (v as f64 - mean).powi(2))
-            .sum::<f64>()
-            / n;
-        (mean as f32, (var.sqrt() as f32).max(1e-9))
-    };
-    // the noise layer's deviation from its 50 % grey
-    let tex_amp = GRAIN_STRENGTH * texture / nv;
+    // the High Pass radius, the tutorial's scaled to this face
+    let sig_tex = (DETAIL_PER_FACE * face).clamp(0.5, 4.0);
 
-    // "OG texture": a High Pass of each channel at the grain's radius, in Linear Light at the tutorial's 72 %.
+    // "OG texture": a High Pass of each channel, in Linear Light at the tutorial's 72 %.
     // Its strongest detail is soft-clipped, so a bump's tip, a blemish's rim or a hair is not laid back as
     // texture.
     let high_pass: [Plane; 3] =
@@ -1198,13 +1382,18 @@ fn build_within(
         .max(1e-5);
     let clip = DETAIL_CLIP * s_detail;
 
+    // the made-up texture, as strong as this skin's own detail asks for: its deviation from the overlay layer's
+    // 50 % grey
+    let relief = skin_relief(w, h, face);
+    let relief_amp = relief_strength(s_detail) * texture;
+
     // thin lines that stand far out of the skin's own detail - the lashes, a stray hair across the cheek - are
     // not texture to even: the clip above would fade them. A line curves the light strongly across it and hardly
     // along it, where a pore or a blemish curves it alike in every way; the faint lines of fine wrinkles stay
     // well under the bar and are still evened.
     let lines = lines_to_keep(&y, face, sig_tex, s_detail);
 
-    // the renewed skin, layer by layer as in Photoshop: the median base; the noise layer in Overlay; the High
+    // the renewed skin, layer by layer as in Photoshop: the median base; the relief in Overlay; the High
     // Pass in Linear Light
     let mut delta = vec![0.0f32; w * h * 3];
     let mut weight = vec![0.0f32; w * h];
@@ -1213,7 +1402,7 @@ fn build_within(
         .zip(weight.par_iter_mut())
         .enumerate()
         .for_each(|(i, (d, wt))| {
-            let grain = (noise.v[i] - nm) * tex_amp;
+            let grain = relief.v[i] * relief_amp;
             for c in 0..3 {
                 let b = base[c].v[i].clamp(0.0, 1.0);
                 let over = overlay(b, 0.5 + grain);
@@ -1226,14 +1415,15 @@ fn build_within(
         });
 
     let report = format!(
-        "face {:.0} px, median radius {:.0} px ({:.1}% of the face, {} candidates), grain and high pass \
-         {:.2} px, detail {:.4}, shadows to {:.2}",
+        "face {:.0} px, median radius {:.0} px ({:.1}% of the face, {} candidates), high pass {:.2} px, \
+         detail {:.4}, relief {:.4}, shadows to {:.2}",
         face,
         radius,
         chosen.0 * 100.0,
         tried.len(),
         sig_tex,
         s_detail,
+        relief_amp,
         sh1
     );
     Some(Layer {
@@ -1780,6 +1970,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The made-up texture is not noise: no dot stands out of it as some do in noise, it grows with the face,
+    /// and it is the same at every render.
+    #[test]
+    fn the_relief_is_built_like_skin() {
+        let (w, h) = (500, 400);
+        let measure = |face: f32| {
+            let relief = skin_relief(w, h, face);
+            let n = relief.v.len() as f32;
+            let mean = relief.v.iter().sum::<f32>() / n;
+            let most = relief.v.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            let all = Plane {
+                w,
+                h,
+                v: vec![1.0; w * h],
+            };
+            (
+                mean,
+                deviation(&relief),
+                most,
+                grain_half_width(&relief, &all),
+            )
+        };
+        let (mean, dev, most, wide) = measure(2600.0);
+        assert!(
+            mean.abs() < 0.02 && (dev - 1.0).abs() < 0.01,
+            "{mean} {dev}"
+        );
+        let noise = white_noise(w, h);
+        let in_noise = noise.v.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        assert!(
+            most < 0.9 * in_noise,
+            "a dot stands out: {most}, {in_noise} in noise"
+        );
+        let (_, _, _, narrow) = measure(1300.0);
+        assert!(
+            wide > 1.5 * narrow,
+            "{narrow} px, and {wide} px on a face twice as wide"
+        );
+        assert!(skin_relief(w, h, 1300.0).v == skin_relief(w, h, 1300.0).v);
+    }
+
+    /// Smooth skin gets a faint relief and rough skin a strong one, within bounds.
+    #[test]
+    fn the_relief_is_as_strong_as_the_skin_asks_for() {
+        assert_eq!(relief_strength(0.0), RELIEF_MIN);
+        assert_eq!(relief_strength(1.0), RELIEF_MAX);
+        assert!((relief_strength(0.005) - 0.009).abs() < 1e-6);
     }
 
     #[test]

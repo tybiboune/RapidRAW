@@ -1,7 +1,9 @@
 use crate::ai::processing::{CachedDepthMap, Esam3Features, ImageEmbeddings};
 use crate::ai::watch;
+use crate::app::state::AppState;
 use crate::effects::maps::EffectMapKind;
 use crate::masks::face::{FaceAnalysis, FaceParsing};
+use crate::render::gpu::context::get_or_init_gpu_context;
 use anyhow::Result;
 use ndarray::{Array, IxDyn};
 use once_cell::sync::OnceCell;
@@ -18,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
@@ -37,12 +39,12 @@ const ENCODER_SHA256: &str = "16ab73d9c824886f0de2938c19df22fb9ec3deebfd0de58e65
 
 const DECODER_SHA256: &str = "85d0d672cf5b7fe763edcde429e5533e62f674af4b15c7d688b7673b0ef00bf7";
 
-const BIREFNET_FP16_URL: &str = "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/birefnet_general_lite_fp16.onnx?download=true";
+const BIREFNET_FP16_URL: &str = "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/birefnet_general_lite_rapidraw_fp16.onnx?download=true";
 
-const BIREFNET_FP16_FILENAME: &str = "birefnet_general_lite_fp16.onnx";
+const BIREFNET_FP16_FILENAME: &str = "birefnet_general_lite_rapidraw_fp16.onnx";
 
 const BIREFNET_FP16_SHA256: &str =
-    "3b72cb3c2138605ced0a4b271e8d13d3b3ca2483cf1665b098b6851767420fa1";
+    "99fe118092e9f17f47f52dcd5bd3581fc444e826bf85b6e2facdbbc032ad0bd6";
 
 const BIREFNET_FP32_URL: &str = "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/birefnet_general_lite.onnx?download=true";
 
@@ -133,12 +135,12 @@ const UPSCALE4_FILENAME: &str = "realplksr_x4_darktable.onnx";
 
 const UPSCALE4_SHA256: &str = "8ce692652494e2e5c31e1f7c7ab61eb084e9a450cde727a374f5d6746cfe054b";
 
-const SHAKE_REDUCTION_FP16_URL: &str = "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/fftformer_realblur_j_rapidraw_fp16.onnx?download=true";
+const SHAKE_REDUCTION_FP16_URL: &str = "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/fftformer_realblur_j_rapidraw_fp16_v2.onnx?download=true";
 
-const SHAKE_REDUCTION_FP16_FILENAME: &str = "fftformer_realblur_j_rapidraw_fp16.onnx";
+const SHAKE_REDUCTION_FP16_FILENAME: &str = "fftformer_realblur_j_rapidraw_fp16_v2.onnx";
 
 const SHAKE_REDUCTION_FP16_SHA256: &str =
-    "0455d6baeb838c57f11d69941bafb5cfe1279f9effa4187a744dbf0e71d19d15";
+    "97ffc339b187a3483a07d2a1ce79717df84f5ca5ae82bbbbd841c5f59ade22d3";
 
 const SHAKE_REDUCTION_FP32_URL: &str = "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/fftformer_realblur_j_rapidraw.onnx?download=true";
 
@@ -154,17 +156,23 @@ const LAMA_FILENAME: &str = "lama_fp16.onnx";
 
 const LAMA_SHA256: &str = "2d6be6277c400d6f1b91819737f7c3da935e5c63d1b521d393be1196a2bfa82c";
 
+const LAMA_FP32_URL: &str = "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/lama_rapidraw.onnx?download=true";
+
+const LAMA_FP32_FILENAME: &str = "lama_rapidraw.onnx";
+
+const LAMA_FP32_SHA256: &str = "ee7cc3398ee03a6548990ef7f7cb99cfcb0a570451b1bb950c51d58c4216293d";
+
 const DEPTH_URL: &str = "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/depth_anything_v2_vits.onnx?download=true";
 
 const DEPTH_FILENAME: &str = "depth_anything_v2_vits.onnx";
 
 const DEPTH_SHA256: &str = "d2b11a11c1d4a12b47608fa65a17ee9a4c605b55ee1730c8e3b526304f2562be";
 
-const NORMAL_URL: &str = "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/moge-2-vits-normal-onnx.onnx?download=true";
+const NORMAL_URL: &str = "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/depth_anything_3_mono_large_q8.onnx?download=true";
 
-const NORMAL_FILENAME: &str = "moge-2-vits-normal-onnx.onnx";
+const NORMAL_FILENAME: &str = "depth_anything_3_mono_large_q8.onnx";
 
-const NORMAL_SHA256: &str = "24eacb5dc7a2c54c7bc98f7de085ffbed79ad006ea5b664c2c2cdc02ff3a52f0";
+const NORMAL_SHA256: &str = "d4988433cfffb7ee2f5a4c75a7ffc59ad61035c0c1e06c380d3b22efa398689e";
 
 // The FFHQ-Wrinkle U-Net (ResNet50 encoder), exported to ONNX with the sigmoid folded in: a 512x512
 // face crop, ImageNet-normalised, in; how likely each pixel is to be a wrinkle, 0 to 1, out. Its
@@ -208,23 +216,32 @@ pub const DEBLUR_DEFOCUS_FILENAME: &str = "deblur_defocus_restormer.onnx";
 pub const RETOUCH_BLEND_FILENAME: &str = "abpn_retouch_blend.onnx";
 pub const RETOUCH_INPAINT_FILENAME: &str = "abpn_retouch_inpaint.onnx";
 
-type SharedSession = Arc<Mutex<Session>>;
+type Shared<T> = Arc<Mutex<T>>;
 
-const GPU_IDLE: u8 = 0;
+static GPU_FAILED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-const GPU_ACTIVE: u8 = 1;
+const EFFECT_MAP_IDLE: Duration = Duration::from_secs(30);
 
-const GPU_FAILED: u8 = 2;
+const INTERACTIVE_IDLE: Duration = Duration::from_secs(120);
 
-const GPU_DISABLED: u8 = 3;
+const REAP_INTERVAL: Duration = Duration::from_secs(10);
 
-static GPU_STATUS: AtomicU8 = AtomicU8::new(GPU_IDLE);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ParkedModel {
+    EffectMap(EffectMapKind),
+    RemovalEncoder,
+    RemovalUnet,
+    RemovalDecoder,
+    Lama,
+}
 
-const PARKED_SESSION_IDLE: Duration = Duration::from_secs(30);
+static PARKED_SESSIONS: Mutex<Vec<(ParkedModel, ModelSession, Instant)>> = Mutex::new(Vec::new());
 
-static PARKED_SESSIONS: Mutex<Vec<(EffectMapKind, Session, Instant)>> = Mutex::new(Vec::new());
+static REAPING_SESSIONS: Mutex<bool> = Mutex::new(false);
 
-static REAPING_SESSIONS: AtomicBool = AtomicBool::new(false);
+static SESSION_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+static LAMA_RUNNING: TokioMutex<()> = TokioMutex::const_new(());
 
 const VERIFIED_LEDGER: &str = "verified.json";
 
@@ -442,6 +459,13 @@ const LAMA_ASSET: ModelAsset = ModelAsset {
     name: "Inpainting Model",
 };
 
+const LAMA_FP32_ASSET: ModelAsset = ModelAsset {
+    filename: LAMA_FP32_FILENAME,
+    url: LAMA_FP32_URL,
+    sha256: Some(LAMA_FP32_SHA256),
+    name: "Inpainting Model",
+};
+
 const NORMAL_ASSET: ModelAsset = ModelAsset {
     filename: NORMAL_FILENAME,
     url: NORMAL_URL,
@@ -498,20 +522,33 @@ pub struct AiModels {
     models_dir: PathBuf,
     use_gpu: bool,
     downloaded: Mutex<HashSet<AiMaskModel>>,
-    sam_encoder: Mutex<Option<SharedSession>>,
-    sam_decoder: Mutex<Option<SharedSession>>,
-    birefnet: Mutex<Option<SharedSession>>,
-    esam3_image_encoder: Mutex<Option<SharedSession>>,
-    esam3_decoder: Mutex<Option<SharedSession>>,
-    esam3_text_encoder: Mutex<Option<SharedSession>>,
+    sam_encoder: Mutex<Option<Shared<Session>>>,
+    sam_decoder: Mutex<Option<Shared<Session>>>,
+    birefnet: Mutex<Option<Shared<ModelSession>>>,
+    esam3_image_encoder: Mutex<Option<Shared<ModelSession>>>,
+    esam3_decoder: Mutex<Option<Shared<ModelSession>>>,
+    esam3_text_encoder: Mutex<Option<Shared<Session>>>,
     esam3_sky_prompt: Mutex<Option<Arc<Esam3Prompt>>>,
     esam3_face_prompt: Mutex<Option<Arc<Esam3Prompt>>>,
     clip_tokenizer: Mutex<Option<Arc<Tokenizer>>>,
-    face_landmarks: Mutex<Option<SharedSession>>,
-    face_segmenter: Mutex<Option<SharedSession>>,
-    face_parser: Mutex<Option<SharedSession>>,
-    face_restorer: Mutex<Option<SharedSession>>,
-    depth_anything: Mutex<Option<SharedSession>>,
+    face_landmarks: Mutex<Option<Shared<Session>>>,
+    face_segmenter: Mutex<Option<Shared<Session>>>,
+    face_parser: Mutex<Option<Shared<ModelSession>>>,
+    face_restorer: Mutex<Option<Shared<Session>>>,
+    depth_anything: Mutex<Option<Shared<ModelSession>>>,
+}
+
+fn load_once<T>(
+    slot: &Mutex<Option<Shared<T>>>,
+    load: impl FnOnce() -> Result<T>,
+) -> Result<Shared<T>> {
+    let mut slot = slot.lock().unwrap();
+    if let Some(loaded) = slot.as_ref() {
+        return Ok(Arc::clone(loaded));
+    }
+    let loaded = Arc::new(Mutex::new(load()?));
+    *slot = Some(Arc::clone(&loaded));
+    Ok(loaded)
 }
 
 impl AiModels {
@@ -572,41 +609,46 @@ impl AiModels {
 
     fn session(
         &self,
-        slot: &Mutex<Option<SharedSession>>,
+        slot: &Mutex<Option<Shared<ModelSession>>>,
         filename: &str,
         use_gpu: bool,
-    ) -> Result<SharedSession> {
-        let mut slot = slot.lock().unwrap();
-        if let Some(session) = slot.as_ref() {
-            return Ok(Arc::clone(session));
-        }
-        let session = Arc::new(Mutex::new(prepared_session(
-            &self.models_dir.join(filename),
-            self.use_gpu && use_gpu,
-        )?));
-        *slot = Some(Arc::clone(&session));
-        Ok(session)
+    ) -> Result<Shared<ModelSession>> {
+        load_once(slot, || {
+            prepared_session(&self.models_dir.join(filename), self.use_gpu && use_gpu)
+        })
+    }
+
+    fn cpu_session(
+        &self,
+        slot: &Mutex<Option<Shared<Session>>>,
+        filename: &str,
+    ) -> Result<Shared<Session>> {
+        load_once(slot, || cpu_session(&self.models_dir.join(filename)))
     }
 
     fn warm(&self, model: AiMaskModel) {
-        let loaders: &[fn(&Self) -> Result<SharedSession>] = match model {
-            AiMaskModel::Subject => &[Self::sam_encoder, Self::sam_decoder],
-            AiMaskModel::Sky => &[Self::esam3_image_encoder, Self::esam3_decoder],
+        let loaders: &[fn(&Self) -> Result<()>] = match model {
+            AiMaskModel::Subject => &[|m| m.sam_encoder().map(drop), |m| m.sam_decoder().map(drop)],
+            AiMaskModel::Sky => &[
+                |m| m.esam3_image_encoder().map(drop),
+                |m| m.esam3_decoder().map(drop),
+            ],
             AiMaskModel::Text => &[
-                Self::esam3_image_encoder,
-                Self::esam3_decoder,
-                Self::esam3_text_encoder,
+                |m| m.esam3_image_encoder().map(drop),
+                |m| m.esam3_decoder().map(drop),
+                |m| m.esam3_text_encoder().map(drop),
             ],
             AiMaskModel::Face => &[
-                Self::esam3_image_encoder,
-                Self::esam3_decoder,
-                Self::face_landmarks,
-                Self::face_segmenter,
+                |m| m.esam3_image_encoder().map(drop),
+                |m| m.esam3_decoder().map(drop),
+                |m| m.face_landmarks().map(drop),
+                |m| m.face_segmenter().map(drop),
             ],
-            AiMaskModel::FaceParsing => &[Self::face_parser],
-            AiMaskModel::FaceRestore => &[Self::face_restorer],
+            AiMaskModel::FaceParsing => &[|m| m.face_parser().map(drop)],
+            AiMaskModel::FaceRestore => &[|m| m.face_restorer().map(drop)],
             AiMaskModel::Foreground | AiMaskModel::Depth => &[],
         };
+        // one after the other: loading them all at once takes more video memory than a small card has
         for load in loaders {
             if let Err(e) = load(self) {
                 log::warn!("A model of {model:?} could not be loaded ahead of its use: {e}");
@@ -614,23 +656,26 @@ impl AiModels {
         }
     }
 
-    fn esam3_text_encoder(&self) -> Result<SharedSession> {
-        self.session(&self.esam3_text_encoder, ESAM3_TEXT_ENCODER_FILENAME, false)
+    fn esam3_text_encoder(&self) -> Result<Shared<Session>> {
+        self.cpu_session(&self.esam3_text_encoder, ESAM3_TEXT_ENCODER_FILENAME)
     }
 
-    pub fn sam_encoder(&self) -> Result<SharedSession> {
-        self.session(&self.sam_encoder, ENCODER_FILENAME, false)
+    pub fn sam_encoder(&self) -> Result<Shared<Session>> {
+        self.cpu_session(&self.sam_encoder, ENCODER_FILENAME)
     }
 
-    pub fn sam_decoder(&self) -> Result<SharedSession> {
-        self.session(&self.sam_decoder, DECODER_FILENAME, false)
+    pub fn sam_decoder(&self) -> Result<Shared<Session>> {
+        self.cpu_session(&self.sam_decoder, DECODER_FILENAME)
     }
 
     fn gpu_inference(&self) -> bool {
-        self.use_gpu && half_precision_gpu() && gpu_provider_available()
+        self.use_gpu
+            && half_precision_gpu()
+            && gpu_provider_available()
+            && !gpu_failed(&self.models_dir.join(BIREFNET_FP16_FILENAME))
     }
 
-    pub fn birefnet(&self) -> Result<SharedSession> {
+    pub fn birefnet(&self) -> Result<Shared<ModelSession>> {
         let filename = if self.gpu_inference() {
             BIREFNET_FP16_FILENAME
         } else {
@@ -639,7 +684,7 @@ impl AiModels {
         self.session(&self.birefnet, filename, half_precision_gpu())
     }
 
-    pub fn esam3_image_encoder(&self) -> Result<SharedSession> {
+    pub fn esam3_image_encoder(&self) -> Result<Shared<ModelSession>> {
         self.session(
             &self.esam3_image_encoder,
             ESAM3_IMAGE_ENCODER_FILENAME,
@@ -647,15 +692,15 @@ impl AiModels {
         )
     }
 
-    pub fn esam3_decoder(&self) -> Result<SharedSession> {
+    pub fn esam3_decoder(&self) -> Result<Shared<ModelSession>> {
         self.session(&self.esam3_decoder, ESAM3_DECODER_FILENAME, true)
     }
 
-    pub fn depth_anything(&self) -> Result<SharedSession> {
+    pub fn depth_anything(&self) -> Result<Shared<ModelSession>> {
         self.session(&self.depth_anything, DEPTH_FILENAME, true)
     }
 
-    fn depth_anything_stream(&self) -> Result<Session> {
+    fn depth_anything_stream(&self) -> Result<ModelSession> {
         build_session(
             &self.models_dir.join(DEPTH_FILENAME),
             SessionKind::Persistent,
@@ -664,22 +709,22 @@ impl AiModels {
         )
     }
 
-    pub fn face_landmarks(&self) -> Result<SharedSession> {
-        self.session(&self.face_landmarks, FACE_LANDMARKS_FILENAME, false)
+    pub fn face_landmarks(&self) -> Result<Shared<Session>> {
+        self.cpu_session(&self.face_landmarks, FACE_LANDMARKS_FILENAME)
     }
 
-    pub fn face_segmenter(&self) -> Result<SharedSession> {
-        self.session(&self.face_segmenter, FACE_SEGMENTER_FILENAME, false)
+    pub fn face_segmenter(&self) -> Result<Shared<Session>> {
+        self.cpu_session(&self.face_segmenter, FACE_SEGMENTER_FILENAME)
     }
 
-    pub fn face_parser(&self) -> Result<SharedSession> {
+    pub fn face_parser(&self) -> Result<Shared<ModelSession>> {
         self.session(&self.face_parser, FACE_PARSER_FILENAME, true)
     }
 
     // on the processor: a face or two a picture is quick enough there, and its codebook lookup is not
     // something every GPU provider takes
-    pub fn face_restorer(&self) -> Result<SharedSession> {
-        self.session(&self.face_restorer, FACE_RESTORER_FILENAME, false)
+    pub fn face_restorer(&self) -> Result<Shared<Session>> {
+        self.cpu_session(&self.face_restorer, FACE_RESTORER_FILENAME)
     }
 
     pub fn esam3_sky_prompt(&self) -> Result<Arc<Esam3Prompt>> {
@@ -772,6 +817,88 @@ impl AiModels {
 enum SessionKind {
     OneShot,
     Persistent,
+}
+
+struct CpuFallback {
+    model_path: PathBuf,
+    kind: SessionKind,
+    patch: Option<ModelPatch>,
+    fixed_dims: Vec<(&'static str, i64)>,
+}
+
+pub struct ModelSession {
+    // none only while it is being replaced, or when its replacement could not be made
+    session: Option<Session>,
+    cpu_fallback: Option<CpuFallback>,
+    generation: u64,
+}
+
+pub const INVALID_OUTPUT: &str = "The AI model returned invalid values";
+
+pub const CANCELLED: &str = "Task cancelled";
+
+fn gpu_failed(model_path: &Path) -> bool {
+    GPU_FAILED.lock().unwrap().iter().any(|p| p == model_path)
+}
+
+impl CpuFallback {
+    fn session(&self, use_gpu: bool) -> Result<Session> {
+        Ok(create_session(
+            &self.model_path,
+            self.kind,
+            use_gpu,
+            self.patch,
+            &self.fixed_dims,
+        )?)
+    }
+}
+
+impl ModelSession {
+    /// Runs the model. When the GPU is out of video memory, the models not in use make way and a fresh
+    /// session is tried once, since DirectML cannot go on with one that ran out. When the GPU still fails,
+    /// this model alone goes to the CPU for the rest of the run.
+    pub fn run<T>(&mut self, infer: impl Fn(&mut Session) -> Result<T>) -> Result<T> {
+        let on_session = |session: Option<&mut Session>| match session {
+            Some(session) => infer(session),
+            None => Err(anyhow::anyhow!("The AI model is not loaded")),
+        };
+        let Some(fallback) = &self.cpu_fallback else {
+            return on_session(self.session.as_mut());
+        };
+        if !gpu_failed(&fallback.model_path) {
+            let result = match on_session(self.session.as_mut()) {
+                Err(e) if is_out_of_memory(&format!("{e:#}")) => {
+                    log::warn!(
+                        "The GPU could not go on with {}, trying a fresh session: {}",
+                        fallback.model_path.display(),
+                        e
+                    );
+                    self.session = None;
+                    make_room_on_gpu();
+                    fallback
+                        .session(true)
+                        .and_then(|fresh| infer(self.session.insert(fresh)))
+                }
+                result => result,
+            };
+            match result {
+                Ok(output) => return Ok(output),
+                Err(e) if e.to_string() == CANCELLED => return Err(e),
+                Err(e) => {
+                    log::warn!(
+                        "GPU inference failed, using the CPU for {} from now on: {}",
+                        fallback.model_path.display(),
+                        e
+                    );
+                    GPU_FAILED.lock().unwrap().push(fallback.model_path.clone());
+                }
+            }
+        }
+        self.session = None;
+        self.session = Some(fallback.session(false)?);
+        self.cpu_fallback = None;
+        on_session(self.session.as_mut())
+    }
 }
 
 static ENVIRONMENT: OnceCell<Environment> = OnceCell::new();
@@ -903,7 +1030,7 @@ fn gpu_compiled(_model_path: &Path) -> bool {
 }
 
 fn compile_in_background(model_path: PathBuf) {
-    if GPU_STATUS.load(Ordering::Acquire) >= GPU_FAILED || !gpu_provider_available() {
+    if gpu_failed(&model_path) || !gpu_provider_available() {
         return;
     }
     std::thread::spawn(move || {
@@ -917,7 +1044,17 @@ fn compile_in_background(model_path: PathBuf) {
     });
 }
 
-pub fn prepared_session(model_path: &Path, use_gpu: bool) -> Result<Session> {
+fn cpu_session(model_path: &Path) -> Result<Session> {
+    Ok(create_session(
+        model_path,
+        SessionKind::OneShot,
+        false,
+        None,
+        &[],
+    )?)
+}
+
+pub fn prepared_session(model_path: &Path, use_gpu: bool) -> Result<ModelSession> {
     let compiled = use_gpu && gpu_compiled(model_path);
     if use_gpu && !compiled {
         compile_in_background(model_path.to_path_buf());
@@ -1003,6 +1140,18 @@ fn half_precision_gpu() -> bool {
     gpu_allowed_on_platform() && !cfg!(target_os = "linux")
 }
 
+fn webgpu_half_precision(app_handle: &tauri::AppHandle) -> bool {
+    cfg!(target_os = "linux")
+        && get_or_init_gpu_context(&app_handle.state::<AppState>(), app_handle).is_ok_and(
+            |context| {
+                context
+                    .adapter
+                    .features()
+                    .contains(wgpu::Features::SHADER_F16)
+            },
+        )
+}
+
 type ModelPatch = fn() -> ort::Result<Model>;
 
 fn i64_initializer(values: &[i64]) -> ort::Result<Tensor<i64>> {
@@ -1058,7 +1207,7 @@ fn build_session(
     kind: SessionKind,
     use_gpu: bool,
     patch: Option<ModelPatch>,
-) -> Result<Session> {
+) -> Result<ModelSession> {
     build_session_with_dims(model_path, kind, use_gpu, patch, &[])
 }
 
@@ -1067,21 +1216,24 @@ fn build_session_with_dims(
     kind: SessionKind,
     use_gpu: bool,
     patch: Option<ModelPatch>,
-    fixed_dims: &[(&str, i64)],
-) -> Result<Session> {
+    fixed_dims: &[(&'static str, i64)],
+) -> Result<ModelSession> {
     let name = model_path.file_name().unwrap_or_default().display();
-    if use_gpu && GPU_STATUS.load(Ordering::Acquire) < GPU_FAILED && gpu_provider_available() {
+    if use_gpu && !gpu_failed(model_path) && gpu_provider_available() {
         watch::step(format!("loading {name} on the graphics card"));
         make_room_for(model_path);
         match create_session(model_path, kind, true, patch, fixed_dims) {
             Ok(session) => {
-                let _ = GPU_STATUS.compare_exchange(
-                    GPU_IDLE,
-                    GPU_ACTIVE,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                );
-                return Ok(session);
+                return Ok(ModelSession {
+                    session: Some(session),
+                    cpu_fallback: Some(CpuFallback {
+                        model_path: model_path.to_path_buf(),
+                        kind,
+                        patch,
+                        fixed_dims: fixed_dims.to_vec(),
+                    }),
+                    generation: SESSION_GENERATION.load(Ordering::Relaxed),
+                });
             }
             Err(e) => log::warn!(
                 "GPU acceleration unavailable for {}, falling back to CPU: {}",
@@ -1091,34 +1243,23 @@ fn build_session_with_dims(
         }
     }
     watch::step(format!("loading {name} on the processor"));
-    Ok(create_session(model_path, kind, false, patch, fixed_dims)?)
+    Ok(ModelSession {
+        session: Some(create_session(model_path, kind, false, patch, fixed_dims)?),
+        cpu_fallback: None,
+        generation: SESSION_GENERATION.load(Ordering::Relaxed),
+    })
 }
 
 pub fn gpu_acceleration_enabled(app_handle: &tauri::AppHandle) -> bool {
-    let _ = APP.set(app_handle.clone());
-    GPU_STATUS.load(Ordering::Acquire) < GPU_FAILED
-        && crate::app::settings::load_settings(app_handle.clone())
-            .map(|settings| settings.ai_gpu_acceleration)
-            .unwrap_or(true)
+    crate::app::settings::load_settings(app_handle.clone())
+        .map(|settings| settings.ai_gpu_acceleration)
+        .unwrap_or(true)
 }
 
-/// The GPU ran out of video memory for a model. That is worth freeing memory and trying again in smaller
-/// pieces for, not a reason to give the GPU up for every model.
-#[derive(Debug)]
-pub struct GpuOutOfMemory(pub String);
-
-impl std::fmt::Display for GpuOutOfMemory {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "the GPU is out of video memory: {}", self.0)
-    }
-}
-
-impl std::error::Error for GpuOutOfMemory {}
-
-/// The GPU could not take the work as it was given, and smaller pieces on a fresh session may go
-/// through: out of video memory (E_OUTOFMEMORY), or the device reset by Windows because one step ran
-/// past its time limit (DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_HUNG), which a smaller tile makes
-/// shorter. DirectML gives the codes in whatever language Windows speaks.
+/// The GPU could not go on with the session, and a fresh one may get through once the other models have made
+/// way: out of video memory (E_OUTOFMEMORY), or the device reset by Windows because one step ran past its
+/// time limit (DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_HUNG). DirectML gives the codes in whatever
+/// language Windows speaks.
 fn is_out_of_memory(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
     [
@@ -1133,19 +1274,16 @@ fn is_out_of_memory(message: &str) -> bool {
     .any(|sign| message.contains(sign))
 }
 
-/// The app, kept the first time a model asks whether it may use the GPU, so that memory can be freed
-/// from deep in a run that has none.
-static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
-
 /// Drops every AI session the app keeps cached, so the video memory they hold is free for the model
 /// that needs it. A session in use is kept alive by whoever is using it. False when nothing was freed.
 pub fn make_room_on_gpu() -> bool {
-    let Some(app) = APP.get() else {
+    let parked = std::mem::take(&mut *PARKED_SESSIONS.lock().unwrap());
+    drop(parked);
+    let Some(cached) = cached_sessions() else {
         return false;
     };
-    let state = app.state::<crate::app::state::AppState>();
     // never wait on it: whoever holds it may be the one waiting for this
-    let Ok(mut ai_state) = state.ai_state.try_lock() else {
+    let Ok(mut ai_state) = cached.try_lock() else {
         return false;
     };
     let Some(ai_state) = ai_state.as_mut() else {
@@ -1199,59 +1337,17 @@ fn make_room_for(model_path: &Path) {
     }
 }
 
-/// The last resort, once a model has run out of video memory with nothing else on the GPU and in its
-/// smallest pieces: every model goes to the CPU from now on.
-pub fn give_up_gpu(reason: &str) {
-    if GPU_STATUS
-        .compare_exchange(GPU_ACTIVE, GPU_FAILED, Ordering::AcqRel, Ordering::Acquire)
-        .is_ok()
-    {
-        log::warn!("GPU inference failed, using the CPU for AI models from now on: {reason}");
-    }
-}
-
-/// How many times in a row the GPU has run out of video memory. Each time the cached sessions make way
-/// and the work is tried again, smaller where it can be; the third time in a row, the CPU takes over.
-static OUT_OF_MEMORY_STREAK: AtomicU8 = AtomicU8::new(0);
-const OUT_OF_MEMORY_LIMIT: u8 = 3;
-
-pub fn gpu_inference<T>(result: ort::Result<T>) -> Result<T> {
-    if result.is_ok() {
-        OUT_OF_MEMORY_STREAK.store(0, Ordering::Release);
-    }
-    result.map_err(|e| {
-        let message = e.to_string();
-        if GPU_STATUS.load(Ordering::Acquire) == GPU_ACTIVE && is_out_of_memory(&message) {
-            let streak = OUT_OF_MEMORY_STREAK.fetch_add(1, Ordering::AcqRel) + 1;
-            if streak >= OUT_OF_MEMORY_LIMIT {
-                give_up_gpu(&message);
-            }
-            return GpuOutOfMemory(message).into();
-        }
-        if GPU_STATUS
-            .compare_exchange(GPU_ACTIVE, GPU_FAILED, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-        {
-            log::warn!(
-                "GPU inference failed, using the CPU for AI models from now on: {}",
-                e
-            );
-            PARKED_SESSIONS.lock().unwrap().clear();
-        }
-        e.into()
-    })
-}
-
 pub fn reset_ai_sessions(ai_state_mutex: &Mutex<Option<AiState>>) {
     if let Some(ai_state) = ai_state_mutex.lock().unwrap().as_mut() {
         ai_state.release_sessions();
     }
     PARKED_SESSIONS.lock().unwrap().clear();
-    GPU_STATUS.store(GPU_IDLE, Ordering::Release);
+    GPU_FAILED.lock().unwrap().clear();
+    SESSION_GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
 pub struct ClipModels {
-    pub model: Mutex<Session>,
+    pub model: Mutex<ModelSession>,
     pub tokenizer: Tokenizer,
 }
 
@@ -1481,29 +1577,27 @@ pub async fn get_or_init_ai_models(
         models.downloaded.lock().unwrap().contains(&model) && models.assets_present(model)
     };
 
-    if let Some(models) = cached_ai_state(ai_state_mutex, |state| state.models.clone())
-        && is_downloaded(&models)
+    if let Some(models) = cached_ai_state(ai_state_mutex, CachedModel::Masks, |state| {
+        state.models.clone()
+    }) && is_downloaded(&models)
     {
         return Ok(models);
     }
 
     let _guard = ai_init_lock.lock().await;
 
-    let models = match cached_ai_state(ai_state_mutex, |state| state.models.clone()) {
+    let models = match cached_ai_state(ai_state_mutex, CachedModel::Masks, |state| {
+        state.models.clone()
+    }) {
         Some(models) => models,
         None => {
-            let _ = environment();
-            crate::register_exit_handler();
-
             let models = Arc::new(AiModels::new(
                 get_models_dir(app_handle)?,
                 gpu_acceleration_enabled(app_handle),
             ));
-            ai_state_mutex
-                .lock()
-                .unwrap()
-                .get_or_insert_with(AiState::default)
-                .models = Some(models.clone());
+            cache_ai_state(ai_state_mutex, CachedModel::Masks, |state| {
+                state.models = Some(models.clone())
+            });
             models
         }
     };
@@ -1550,7 +1644,7 @@ const SPEECH_ASSETS: [ModelAsset; 4] = [
     },
 ];
 
-static SPEECH_DOWNLOAD: TokioMutex<bool> = TokioMutex::const_new(false);
+static SPEECH_DOWNLOAD: TokioMutex<()> = TokioMutex::const_new(());
 
 const VOICE_DIR: &str = "deepfilternet3";
 
@@ -1575,18 +1669,94 @@ const VOICE_ASSETS: [ModelAsset; 3] = [
     },
 ];
 
-static VOICE_DOWNLOAD: TokioMutex<bool> = TokioMutex::const_new(false);
+static VOICE_DOWNLOAD: TokioMutex<()> = TokioMutex::const_new(());
 
 const STEMS_DIR: &str = "htdemucs";
 
 const STEMS_ASSETS: [ModelAsset; 1] = [ModelAsset {
     filename: "htdemucs/htdemucs_fwd.onnx",
     url: "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/htdemucs_fwd.onnx?download=true",
-    sha256: Some("2d4b9ac28eb380c0d862ce157e0782871f4dfd86c316c31c1953995b79ee2b61"),
+    sha256: Some("da134ea2b2aefcbd856a40ecc8235479016966462268d03c069e2a0355d62598"),
     name: "Instrument Separation Model",
 }];
 
-static STEMS_DOWNLOAD: TokioMutex<bool> = TokioMutex::const_new(false);
+static STEMS_DOWNLOAD: TokioMutex<()> = TokioMutex::const_new(());
+
+const REMOVAL_DIR: &str = "osor-sdxl";
+
+const REMOVAL_ASSETS: [ModelAsset; 4] = [
+    ModelAsset {
+        filename: "osor-sdxl/osor_sdxl_encoder_fp16.onnx",
+        url: "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/osor-sdxl/osor_sdxl_encoder_fp16.onnx?download=true",
+        sha256: Some("2cf9377bd72dfc58f3a2b66e749f4358999ee7ef4fb7d89106d658cb155197f2"),
+        name: "Inpainting Encoder",
+    },
+    ModelAsset {
+        filename: "osor-sdxl/osor_sdxl_decoder_fp16.onnx",
+        url: "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/osor-sdxl/osor_sdxl_decoder_fp16.onnx?download=true",
+        sha256: Some("413db671e5f4b598797e08878436ea16e38142cba8448efefba70e8a95073fce"),
+        name: "Inpainting Decoder",
+    },
+    ModelAsset {
+        filename: "osor-sdxl/osor_sdxl_unet_q8.onnx",
+        url: "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/osor-sdxl/osor_sdxl_unet_q8.onnx?download=true",
+        sha256: Some("9659c72c62113eb33b9579b98f2d7c00fee099002a04a72f21fd132499aaf532"),
+        name: "Inpainting Model",
+    },
+    ModelAsset {
+        filename: "osor-sdxl/osor_sdxl_unet_q8.onnx.data",
+        url: "https://huggingface.co/CyberTimon/RapidRAW-Models/resolve/main/osor-sdxl/osor_sdxl_unet_q8.onnx.data?download=true",
+        sha256: Some("0b3eb2bf1dfc0edb2555077ed6b6c0cbcdee7fcc775d828f5efe1be9b062e087"),
+        name: "Inpainting Model",
+    },
+];
+
+static REMOVAL_DOWNLOAD: TokioMutex<()> = TokioMutex::const_new(());
+
+pub struct RemovalModels {
+    pub encoder: ModelSession,
+    pub unet: ModelSession,
+    pub decoder: ModelSession,
+}
+
+impl RemovalModels {
+    pub async fn download(
+        app_handle: &tauri::AppHandle,
+        cancelled: Cancelled<'_>,
+    ) -> Result<PathBuf> {
+        get_or_download_assets(
+            app_handle,
+            &REMOVAL_ASSETS,
+            &REMOVAL_DOWNLOAD,
+            REMOVAL_DIR,
+            cancelled,
+        )
+        .await
+    }
+
+    pub fn open(dir: &Path) -> Result<Self> {
+        let session = |model: ParkedModel, filename: &str| match take_parked_session(model) {
+            Some(session) => Ok(session),
+            None => build_session(
+                &dir.join(filename),
+                SessionKind::OneShot,
+                half_precision_gpu(),
+                None,
+            ),
+        };
+        Ok(Self {
+            encoder: session(ParkedModel::RemovalEncoder, "osor_sdxl_encoder_fp16.onnx")?,
+            unet: session(ParkedModel::RemovalUnet, "osor_sdxl_unet_q8.onnx")?,
+            decoder: session(ParkedModel::RemovalDecoder, "osor_sdxl_decoder_fp16.onnx")?,
+        })
+    }
+
+    pub fn park(self) {
+        park_session(ParkedModel::RemovalEncoder, self.encoder);
+        park_session(ParkedModel::RemovalUnet, self.unet);
+        park_session(ParkedModel::RemovalDecoder, self.decoder);
+    }
+}
 
 pub fn speech_model_downloaded(app_handle: &tauri::AppHandle) -> bool {
     get_models_dir(app_handle).is_ok_and(|models_dir| {
@@ -1599,17 +1769,14 @@ pub fn speech_model_downloaded(app_handle: &tauri::AppHandle) -> bool {
 async fn get_or_download_assets(
     app_handle: &tauri::AppHandle,
     assets: &[ModelAsset],
-    downloaded: &TokioMutex<bool>,
+    download_lock: &TokioMutex<()>,
     dir: &str,
     cancelled: Cancelled<'_>,
 ) -> Result<PathBuf> {
     let models_dir = get_models_dir(app_handle)?;
-    let mut verified = downloaded.lock().await;
-    if !*verified {
-        for asset in assets {
-            download_and_verify_model_until(app_handle, &models_dir, asset, cancelled).await?;
-        }
-        *verified = true;
+    let _guard = download_lock.lock().await;
+    for asset in assets {
+        download_and_verify_model_until(app_handle, &models_dir, asset, cancelled).await?;
     }
     Ok(models_dir.join(dir))
 }
@@ -1660,18 +1827,18 @@ pub async fn get_or_init_denoise_model(
     app_handle: &tauri::AppHandle,
     ai_state_mutex: &Mutex<Option<AiState>>,
     ai_init_lock: &TokioMutex<()>,
-) -> Result<Arc<Mutex<Session>>> {
-    if let Some(denoise_model) =
-        cached_ai_state(ai_state_mutex, |state| state.denoise_model.clone())
-    {
+) -> Result<Arc<Mutex<ModelSession>>> {
+    if let Some(denoise_model) = cached_ai_state(ai_state_mutex, CachedModel::Denoise, |state| {
+        state.denoise_model.clone()
+    }) {
         return Ok(denoise_model);
     }
 
     let _guard = ai_init_lock.lock().await;
 
-    if let Some(denoise_model) =
-        cached_ai_state(ai_state_mutex, |state| state.denoise_model.clone())
-    {
+    if let Some(denoise_model) = cached_ai_state(ai_state_mutex, CachedModel::Denoise, |state| {
+        state.denoise_model.clone()
+    }) {
         return Ok(denoise_model);
     }
 
@@ -1687,11 +1854,9 @@ pub async fn get_or_init_denoise_model(
     )?;
     let denoise_model = Arc::new(Mutex::new(session));
 
-    ai_state_mutex
-        .lock()
-        .unwrap()
-        .get_or_insert_with(AiState::default)
-        .denoise_model = Some(denoise_model.clone());
+    cache_ai_state(ai_state_mutex, CachedModel::Denoise, |state| {
+        state.denoise_model = Some(denoise_model.clone())
+    });
 
     Ok(denoise_model)
 }
@@ -1701,7 +1866,7 @@ pub async fn get_or_init_rawforge_model(
     ai_state_mutex: &Mutex<Option<AiState>>,
     ai_init_lock: &TokioMutex<()>,
     variant: RawForgeVariant,
-) -> Result<Arc<Mutex<Session>>> {
+) -> Result<Shared<ModelSession>> {
     let cached = |state: &AiState| {
         state
             .rawforge_model
@@ -1709,13 +1874,13 @@ pub async fn get_or_init_rawforge_model(
             .filter(|(loaded, _)| *loaded == variant)
             .map(|(_, session)| session.clone())
     };
-    if let Some(model) = cached_ai_state(ai_state_mutex, cached) {
+    if let Some(model) = cached_ai_state(ai_state_mutex, CachedModel::RawForge, cached) {
         return Ok(model);
     }
 
     let _guard = ai_init_lock.lock().await;
 
-    if let Some(model) = cached_ai_state(ai_state_mutex, cached) {
+    if let Some(model) = cached_ai_state(ai_state_mutex, CachedModel::RawForge, cached) {
         return Ok(model);
     }
 
@@ -1723,7 +1888,6 @@ pub async fn get_or_init_rawforge_model(
     let asset = variant.asset();
     download_and_verify_model(app_handle, &models_dir, asset).await?;
 
-    let _ = environment();
     // The network takes any size; fixing it to the tile it is fed lets the GPU plan its work once.
     let tile = crate::ai::tiling::RAWFORGE_TILE_SIZE as i64;
     let session = build_session_with_dims(
@@ -1735,13 +1899,9 @@ pub async fn get_or_init_rawforge_model(
     )?;
     let model = Arc::new(Mutex::new(session));
 
-    crate::register_exit_handler();
-
-    ai_state_mutex
-        .lock()
-        .unwrap()
-        .get_or_insert_with(AiState::default)
-        .rawforge_model = Some((variant, model.clone()));
+    cache_ai_state(ai_state_mutex, CachedModel::RawForge, |state| {
+        state.rawforge_model = Some((variant, model.clone()))
+    });
 
     Ok(model)
 }
@@ -1750,18 +1910,18 @@ pub async fn get_or_init_upscale_model(
     app_handle: &tauri::AppHandle,
     ai_state_mutex: &Mutex<Option<AiState>>,
     ai_init_lock: &TokioMutex<()>,
-) -> Result<Arc<Mutex<Session>>> {
-    if let Some(upscale_model) =
-        cached_ai_state(ai_state_mutex, |state| state.upscale_model.clone())
-    {
+) -> Result<Arc<Mutex<ModelSession>>> {
+    if let Some(upscale_model) = cached_ai_state(ai_state_mutex, CachedModel::Upscale, |state| {
+        state.upscale_model.clone()
+    }) {
         return Ok(upscale_model);
     }
 
     let _guard = ai_init_lock.lock().await;
 
-    if let Some(upscale_model) =
-        cached_ai_state(ai_state_mutex, |state| state.upscale_model.clone())
-    {
+    if let Some(upscale_model) = cached_ai_state(ai_state_mutex, CachedModel::Upscale, |state| {
+        state.upscale_model.clone()
+    }) {
         return Ok(upscale_model);
     }
 
@@ -1778,11 +1938,9 @@ pub async fn get_or_init_upscale_model(
     )?;
     let upscale_model = Arc::new(Mutex::new(session));
 
-    ai_state_mutex
-        .lock()
-        .unwrap()
-        .get_or_insert_with(AiState::default)
-        .upscale_model = Some(upscale_model.clone());
+    cache_ai_state(ai_state_mutex, CachedModel::Upscale, |state| {
+        state.upscale_model = Some(upscale_model.clone())
+    });
 
     Ok(upscale_model)
 }
@@ -1791,8 +1949,12 @@ pub async fn get_or_init_upscale4_model(
     app_handle: &tauri::AppHandle,
     ai_state_mutex: &Mutex<Option<AiState>>,
     ai_init_lock: &TokioMutex<()>,
-) -> Result<Arc<Mutex<Session>>> {
-    let cached = || cached_ai_state(ai_state_mutex, |state| state.upscale4_model.clone());
+) -> Result<Shared<ModelSession>> {
+    let cached = || {
+        cached_ai_state(ai_state_mutex, CachedModel::Upscale4, |state| {
+            state.upscale4_model.clone()
+        })
+    };
     if let Some(session) = cached() {
         return Ok(session);
     }
@@ -1806,7 +1968,6 @@ pub async fn get_or_init_upscale4_model(
     let models_dir = get_models_dir(app_handle)?;
     download_and_verify_model(app_handle, &models_dir, &UPSCALE4_ASSET).await?;
 
-    let _ = environment();
     // its square is fixed in the file, so there is nothing to pin
     let session = Arc::new(Mutex::new(build_session(
         &models_dir.join(UPSCALE4_FILENAME),
@@ -1815,13 +1976,9 @@ pub async fn get_or_init_upscale4_model(
         None,
     )?));
 
-    crate::register_exit_handler();
-
-    ai_state_mutex
-        .lock()
-        .unwrap()
-        .get_or_insert_with(AiState::default)
-        .upscale4_model = Some(session.clone());
+    cache_ai_state(ai_state_mutex, CachedModel::Upscale4, |state| {
+        state.upscale4_model = Some(session.clone())
+    });
 
     Ok(session)
 }
@@ -1829,14 +1986,16 @@ pub async fn get_or_init_upscale4_model(
 pub async fn load_shake_reduction_model(
     app_handle: &tauri::AppHandle,
     ai_init_lock: &TokioMutex<()>,
-) -> Result<Session> {
-    let gpu = gpu_acceleration_enabled(app_handle) && gpu_provider_available();
-    let asset = if gpu && half_precision_gpu() {
+) -> Result<ModelSession> {
+    let models_dir = get_models_dir(app_handle)?;
+    let gpu = gpu_acceleration_enabled(app_handle)
+        && gpu_provider_available()
+        && !gpu_failed(&models_dir.join(SHAKE_REDUCTION_FP16_FILENAME));
+    let asset = if gpu && (half_precision_gpu() || webgpu_half_precision(app_handle)) {
         &SHAKE_REDUCTION_FP16_ASSET
     } else {
         &SHAKE_REDUCTION_FP32_ASSET
     };
-    let models_dir = get_models_dir(app_handle)?;
     {
         let _guard = ai_init_lock.lock().await;
         download_and_verify_model(app_handle, &models_dir, asset).await?;
@@ -1854,13 +2013,17 @@ pub async fn get_or_init_clip_models(
     ai_state_mutex: &Mutex<Option<AiState>>,
     ai_init_lock: &TokioMutex<()>,
 ) -> Result<Arc<ClipModels>> {
-    if let Some(clip_models) = cached_ai_state(ai_state_mutex, |state| state.clip_models.clone()) {
+    if let Some(clip_models) = cached_ai_state(ai_state_mutex, CachedModel::Clip, |state| {
+        state.clip_models.clone()
+    }) {
         return Ok(clip_models);
     }
 
     let _guard = ai_init_lock.lock().await;
 
-    if let Some(clip_models) = cached_ai_state(ai_state_mutex, |state| state.clip_models.clone()) {
+    if let Some(clip_models) = cached_ai_state(ai_state_mutex, CachedModel::Clip, |state| {
+        state.clip_models.clone()
+    }) {
         return Ok(clip_models);
     }
 
@@ -1882,50 +2045,50 @@ pub async fn get_or_init_clip_models(
 
     let clip_models = Arc::new(ClipModels { model, tokenizer });
 
-    ai_state_mutex
-        .lock()
-        .unwrap()
-        .get_or_insert_with(AiState::default)
-        .clip_models = Some(clip_models.clone());
+    cache_ai_state(ai_state_mutex, CachedModel::Clip, |state| {
+        state.clip_models = Some(clip_models.clone())
+    });
 
     Ok(clip_models)
 }
 
-pub async fn get_or_init_lama_model(
+pub async fn with_lama<T>(
     app_handle: &tauri::AppHandle,
-    ai_state_mutex: &Mutex<Option<AiState>>,
     ai_init_lock: &TokioMutex<()>,
-) -> Result<Arc<Mutex<Session>>> {
-    if let Some(lama_model) = cached_ai_state(ai_state_mutex, |state| state.lama_model.clone()) {
-        return Ok(lama_model);
+    run: impl FnOnce(&mut ModelSession) -> T,
+) -> Result<T> {
+    let _running = LAMA_RUNNING.lock().await;
+    let mut session = lama_session(app_handle, ai_init_lock).await?;
+    let result = run(&mut session);
+    park_session(ParkedModel::Lama, session);
+    Ok(result)
+}
+
+async fn lama_session(
+    app_handle: &tauri::AppHandle,
+    ai_init_lock: &TokioMutex<()>,
+) -> Result<ModelSession> {
+    if let Some(session) = take_parked_session(ParkedModel::Lama) {
+        return Ok(session);
     }
-
-    let _guard = ai_init_lock.lock().await;
-
-    if let Some(lama_model) = cached_ai_state(ai_state_mutex, |state| state.lama_model.clone()) {
-        return Ok(lama_model);
-    }
-
     let models_dir = get_models_dir(app_handle)?;
-    download_and_verify_model(app_handle, &models_dir, &LAMA_ASSET).await?;
-
-    let model_path = models_dir.join(LAMA_FILENAME);
-    let session = build_session(&model_path, SessionKind::OneShot, false, None)?;
-    let lama_model = Arc::new(Mutex::new(session));
-
-    ai_state_mutex
-        .lock()
-        .unwrap()
-        .get_or_insert_with(AiState::default)
-        .lama_model = Some(lama_model.clone());
-
-    Ok(lama_model)
+    let gpu = gpu_acceleration_enabled(app_handle) && half_precision_gpu();
+    let (asset, kind) = if gpu {
+        (&LAMA_FP32_ASSET, SessionKind::Persistent)
+    } else {
+        (&LAMA_ASSET, SessionKind::OneShot)
+    };
+    {
+        let _guard = ai_init_lock.lock().await;
+        download_and_verify_model(app_handle, &models_dir, asset).await?;
+    }
+    build_session(&models_dir.join(asset.filename), kind, gpu, None)
 }
 
 async fn normal_model_stream(
     app_handle: &tauri::AppHandle,
     ai_init_lock: &TokioMutex<()>,
-) -> Result<Session> {
+) -> Result<ModelSession> {
     let models_dir = get_models_dir(app_handle)?;
     {
         let _guard = ai_init_lock.lock().await;
@@ -1934,13 +2097,9 @@ async fn normal_model_stream(
     build_session(
         &models_dir.join(NORMAL_FILENAME),
         SessionKind::Persistent,
-        normals_on_gpu(app_handle),
+        gpu_allowed_on_platform() && gpu_acceleration_enabled(app_handle),
         None,
     )
-}
-
-pub fn normals_on_gpu(app_handle: &tauri::AppHandle) -> bool {
-    gpu_allowed_on_platform() && gpu_acceleration_enabled(app_handle)
 }
 
 pub async fn effect_map_session(
@@ -1948,15 +2107,8 @@ pub async fn effect_map_session(
     ai_state_mutex: &Mutex<Option<AiState>>,
     ai_init_lock: &TokioMutex<()>,
     kind: EffectMapKind,
-) -> Result<Session> {
-    let parked = {
-        let mut parked = PARKED_SESSIONS.lock().unwrap();
-        parked
-            .iter()
-            .position(|(parked, ..)| *parked == kind)
-            .map(|index| parked.swap_remove(index).1)
-    };
-    if let Some(session) = parked {
+) -> Result<ModelSession> {
+    if let Some(session) = take_parked_session(ParkedModel::EffectMap(kind)) {
         return Ok(session);
     }
     match kind {
@@ -1969,21 +2121,68 @@ pub async fn effect_map_session(
     }
 }
 
-pub fn park_effect_map_session(kind: EffectMapKind, session: Session) {
+pub fn park_effect_map_session(kind: EffectMapKind, session: ModelSession) {
+    park_session(ParkedModel::EffectMap(kind), session);
+}
+
+fn take_parked_session(model: ParkedModel) -> Option<ModelSession> {
     let mut parked = PARKED_SESSIONS.lock().unwrap();
-    parked.push((kind, session, Instant::now()));
-    if !REAPING_SESSIONS.swap(true, Ordering::Relaxed) {
-        std::thread::spawn(reap_parked_sessions);
+    let index = parked.iter().position(|(parked, ..)| *parked == model)?;
+    Some(parked.swap_remove(index).1)
+}
+
+fn park_session(model: ParkedModel, session: ModelSession) {
+    if session.generation != SESSION_GENERATION.load(Ordering::Relaxed) {
+        return;
+    }
+    let idle = match model {
+        ParkedModel::EffectMap(_) => EFFECT_MAP_IDLE,
+        _ => INTERACTIVE_IDLE,
+    };
+    PARKED_SESSIONS
+        .lock()
+        .unwrap()
+        .push((model, session, Instant::now() + idle));
+    reap_idle_sessions();
+}
+
+fn reap_idle_sessions() {
+    let mut reaping = REAPING_SESSIONS.lock().unwrap();
+    if !*reaping {
+        *reaping = true;
+        std::thread::spawn(reap_until_empty);
     }
 }
 
-fn reap_parked_sessions() {
+fn cached_sessions() -> Option<&'static Mutex<Option<AiState>>> {
+    crate::render::gpu::context::app_handle().map(|app| &app.state::<AppState>().inner().ai_state)
+}
+
+fn reap_until_empty() {
     loop {
-        std::thread::sleep(PARKED_SESSION_IDLE);
-        let mut parked = PARKED_SESSIONS.lock().unwrap();
-        parked.retain(|(.., since)| since.elapsed() < PARKED_SESSION_IDLE);
-        if parked.is_empty() {
-            REAPING_SESSIONS.store(false, Ordering::Relaxed);
+        std::thread::sleep(REAP_INTERVAL);
+        let expired: Vec<_> = {
+            let mut parked = PARKED_SESSIONS.lock().unwrap();
+            let now = Instant::now();
+            let (expired, kept) = parked.drain(..).partition(|(.., until)| *until <= now);
+            *parked = kept;
+            expired
+        };
+        drop(expired);
+        if let Some(ai_state) = cached_sessions() {
+            let released = ai_state.lock().unwrap().as_mut().map(AiState::release_idle);
+            drop(released);
+        }
+        let mut reaping = REAPING_SESSIONS.lock().unwrap();
+        let cached = cached_sessions().is_some_and(|ai_state| {
+            ai_state
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(AiState::holds_sessions)
+        });
+        if PARKED_SESSIONS.lock().unwrap().is_empty() && !cached {
+            *reaping = false;
             return;
         }
     }
@@ -2030,15 +2229,15 @@ impl ManualModel {
 }
 
 /// The session for a model put in the models folder by hand, built the first time it is asked for and
-/// kept for the rest of the run. Without the file it says where the file goes.
+/// kept while it is in use. Without the file it says where the file goes.
 pub async fn get_or_init_manual_model(
     app_handle: &tauri::AppHandle,
     ai_state_mutex: &Mutex<Option<AiState>>,
     ai_init_lock: &TokioMutex<()>,
     model: ManualModel,
-) -> Result<Arc<Mutex<Session>>> {
+) -> Result<Shared<ModelSession>> {
     let cached = || {
-        cached_ai_state(ai_state_mutex, |state| {
+        cached_ai_state(ai_state_mutex, CachedModel::Manual, |state| {
             state.manual_models.get(&model).cloned()
         })
     };
@@ -2062,7 +2261,6 @@ pub async fn get_or_init_manual_model(
         ));
     }
 
-    let _ = environment();
     let session = Arc::new(Mutex::new(build_session(
         &model_path,
         SessionKind::OneShot,
@@ -2070,14 +2268,9 @@ pub async fn get_or_init_manual_model(
         None,
     )?));
 
-    crate::register_exit_handler();
-
-    ai_state_mutex
-        .lock()
-        .unwrap()
-        .get_or_insert_with(AiState::default)
-        .manual_models
-        .insert(model, session.clone());
+    cache_ai_state(ai_state_mutex, CachedModel::Manual, |state| {
+        state.manual_models.insert(model, session.clone());
+    });
 
     Ok(session)
 }
@@ -2094,20 +2287,41 @@ pub struct Esam3Prompt {
 #[derive(Default)]
 pub struct AiState {
     pub models: Option<Arc<AiModels>>,
-    pub denoise_model: Option<Arc<Mutex<Session>>>,
+    pub denoise_model: Option<Shared<ModelSession>>,
     /// The RawForge network in use, with the size it is.
-    pub rawforge_model: Option<(RawForgeVariant, Arc<Mutex<Session>>)>,
-    pub upscale_model: Option<Arc<Mutex<Session>>>,
-    pub upscale4_model: Option<Arc<Mutex<Session>>>,
+    pub rawforge_model: Option<(RawForgeVariant, Shared<ModelSession>)>,
+    pub upscale_model: Option<Shared<ModelSession>>,
+    pub upscale4_model: Option<Shared<ModelSession>>,
     pub clip_models: Option<Arc<ClipModels>>,
-    pub lama_model: Option<Arc<Mutex<Session>>>,
-    pub manual_models: HashMap<ManualModel, Arc<Mutex<Session>>>,
+    pub manual_models: HashMap<ManualModel, Shared<ModelSession>>,
     pub embeddings: Option<ImageEmbeddings>,
     pub esam3_features: Option<Arc<Esam3Features>>,
     pub face_analysis: Option<Arc<FaceAnalysis>>,
     pub face_parsing: Option<Arc<FaceParsing>>,
     pub depth_map: Option<CachedDepthMap>,
+    last_used: [Option<Instant>; 7],
 }
+
+#[derive(Clone, Copy)]
+enum CachedModel {
+    Masks,
+    Denoise,
+    Upscale,
+    Clip,
+    RawForge,
+    Upscale4,
+    Manual,
+}
+
+type ReleasedSessions = (
+    Option<Arc<AiModels>>,
+    Option<Shared<ModelSession>>,
+    Option<Shared<ModelSession>>,
+    Option<Arc<ClipModels>>,
+    Option<(RawForgeVariant, Shared<ModelSession>)>,
+    Option<Shared<ModelSession>>,
+    Vec<Shared<ModelSession>>,
+);
 
 impl AiState {
     /// Drops the per-picture results the face tools cache, so nothing computed by a session that has
@@ -2118,6 +2332,51 @@ impl AiState {
         self.face_parsing = None;
     }
 
+    fn holds_sessions(&self) -> bool {
+        self.models.is_some()
+            || self.denoise_model.is_some()
+            || self.upscale_model.is_some()
+            || self.clip_models.is_some()
+            || self.rawforge_model.is_some()
+            || self.upscale4_model.is_some()
+            || !self.manual_models.is_empty()
+    }
+
+    fn release_idle(&mut self) -> ReleasedSessions {
+        let idle = |model: CachedModel| {
+            self.last_used[model as usize].is_some_and(|used| used.elapsed() >= INTERACTIVE_IDLE)
+        };
+        let (masks, denoise, upscale, clip) = (
+            idle(CachedModel::Masks),
+            idle(CachedModel::Denoise),
+            idle(CachedModel::Upscale),
+            idle(CachedModel::Clip),
+        );
+        let (rawforge, upscale4, manual) = (
+            idle(CachedModel::RawForge),
+            idle(CachedModel::Upscale4),
+            idle(CachedModel::Manual),
+        );
+        (
+            self.models
+                .take_if(|models| masks && Arc::strong_count(models) == 1),
+            self.denoise_model
+                .take_if(|model| denoise && Arc::strong_count(model) == 1),
+            self.upscale_model
+                .take_if(|model| upscale && Arc::strong_count(model) == 1),
+            self.clip_models
+                .take_if(|models| clip && Arc::strong_count(models) == 1),
+            self.rawforge_model
+                .take_if(|(_, model)| rawforge && Arc::strong_count(model) == 1),
+            self.upscale4_model
+                .take_if(|model| upscale4 && Arc::strong_count(model) == 1),
+            self.manual_models
+                .extract_if(|_, model| manual && Arc::strong_count(model) == 1)
+                .map(|(_, model)| model)
+                .collect(),
+        )
+    }
+
     pub fn release_sessions(&mut self) {
         self.models = None;
         self.denoise_model = None;
@@ -2125,29 +2384,36 @@ impl AiState {
         self.upscale_model = None;
         self.upscale4_model = None;
         self.clip_models = None;
-        self.lama_model = None;
         self.manual_models.clear();
     }
 }
 
 fn cached_ai_state<T>(
     ai_state_mutex: &Mutex<Option<AiState>>,
+    model: CachedModel,
     get: impl Fn(&AiState) -> Option<T>,
 ) -> Option<T> {
-    let mut ai_state = ai_state_mutex.lock().unwrap();
-    if GPU_STATUS
-        .compare_exchange(
-            GPU_FAILED,
-            GPU_DISABLED,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        )
-        .is_ok()
-        && let Some(ai_state) = ai_state.as_mut()
-    {
-        ai_state.release_sessions();
+    let mut guard = ai_state_mutex.lock().unwrap();
+    let state = guard.as_mut()?;
+    let cached = get(state);
+    if cached.is_some() {
+        state.last_used[model as usize] = Some(Instant::now());
     }
-    ai_state.as_ref().and_then(get)
+    cached
+}
+
+fn cache_ai_state(
+    ai_state_mutex: &Mutex<Option<AiState>>,
+    model: CachedModel,
+    store: impl FnOnce(&mut AiState),
+) {
+    {
+        let mut guard = ai_state_mutex.lock().unwrap();
+        let state = guard.get_or_insert_with(AiState::default);
+        store(state);
+        state.last_used[model as usize] = Some(Instant::now());
+    }
+    reap_idle_sessions();
 }
 
 pub const DENOISE_OUTPUT: &str = "denoised";

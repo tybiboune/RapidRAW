@@ -2,10 +2,12 @@ use image::DynamicImage;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
+use crate::adjustments::negative_conversion;
 use crate::app::state::AppState;
 use crate::decode::as_shot::AsShot;
-use crate::decode::baseline_exposure::BaselineOptions;
+use crate::decode::camera_match::CameraMatch;
 use crate::render::geometry::{Crop, IntoCowImage, apply_coarse_rotation, apply_flip, crop_rect};
+use crate::render::options::RenderOptions;
 use serde_json::{Value, json};
 use std::sync::OnceLock;
 
@@ -156,6 +158,7 @@ pub fn transformed_dimensions(
 }
 
 const BASELINE_EXPOSURE_KEY: &str = "baselineExposure";
+pub const CAMERA_MATCH_KEY: &str = "cameraMatch";
 
 pub fn mark_baseline_exposure(adjustments: &mut Value) {
     if let Some(object) = adjustments.as_object_mut() {
@@ -278,15 +281,45 @@ fn uses_baseline_exposure(adjustments: &Value) -> bool {
             .unwrap_or(false)
 }
 
-pub fn effective_baseline_exposure(
+#[derive(Clone, Copy)]
+pub struct BaseLook {
+    pub agx: bool,
+    pub exposure: f32,
+    pub camera_match: Option<CameraMatch>,
+    /// The photo is linear like a raw but has its look already (see `AsShot::finished`): it is only encoded.
+    pub finished: bool,
+}
+
+pub fn base_look(
     adjustments: &Value,
+    is_raw: bool,
     as_shot: AsShot,
-    options: BaselineOptions,
-) -> f32 {
-    if uses_baseline_exposure(adjustments) {
-        as_shot.exposure.compensation(options)
+    render: RenderOptions,
+) -> BaseLook {
+    let is_raw = negative_conversion::effective_is_raw(is_raw, adjustments);
+    let finished = is_raw && as_shot.finished;
+    let tonemapper_override = if finished {
+        render.non_raw_tonemapper_override
     } else {
-        0.0
+        render.tonemapper_override
+    };
+    let agx =
+        tonemapper_override.map_or_else(|| adjustments["toneMapper"] == "agx", |mode| mode == 1);
+    let camera_match = as_shot
+        .camera_match
+        .filter(|_| is_raw && !finished && adjustments[CAMERA_MATCH_KEY] == true);
+    let exposure = match &camera_match {
+        Some(camera_match) => camera_match.color(agx).exposure,
+        None if uses_baseline_exposure(adjustments) => {
+            as_shot.exposure.compensation(render.baseline)
+        }
+        None => 0.0,
+    };
+    BaseLook {
+        agx,
+        exposure,
+        camera_match,
+        finished,
     }
 }
 
@@ -370,4 +403,33 @@ pub fn active_tools(adjustments: &serde_json::Value) -> serde_json::Map<String, 
 
 pub fn is_effect_enabled(adjustments: &serde_json::Value, tool: &str, enabled_key: &str) -> bool {
     adjustments[enabled_key].as_bool().unwrap_or(false) && is_tool_active(adjustments, tool)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_finished_photo_gets_no_raw_rendering() {
+        let look = |finished, is_raw, adjustments| {
+            let as_shot = AsShot {
+                finished,
+                ..AsShot::reference()
+            };
+            // raws are shown in AgX, other pictures as they are
+            let render = RenderOptions {
+                tonemapper_override: Some(1),
+                non_raw_tonemapper_override: Some(0),
+                ..RenderOptions::default()
+            };
+            base_look(&adjustments, is_raw, as_shot, render)
+        };
+        let raw = look(false, true, json!({}));
+        assert!(raw.agx && !raw.finished);
+        let finished = look(true, true, json!({}));
+        assert!(!finished.agx && finished.finished);
+        let negative = look(true, true, json!({ "negativeConversionEnabled": true }));
+        assert!(!negative.finished);
+    }
 }

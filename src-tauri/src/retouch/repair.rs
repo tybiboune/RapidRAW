@@ -11,10 +11,10 @@
 
 use std::sync::Mutex;
 
+use crate::ai::models::ModelSession;
 use anyhow::Result;
 use image::imageops::{self, FilterType};
 use image::{ImageBuffer, Luma, Rgb, Rgb32FImage, RgbImage};
-use ort::session::Session;
 use rayon::prelude::*;
 
 use crate::retouch::clone_heal::Bounds;
@@ -104,7 +104,7 @@ fn drop_wide_shift(change: &mut Rgb32FImage) {
 pub fn deblur(
     image: &RgbImage,
     bounds: Bounds,
-    session: &Mutex<Session>,
+    session: &Mutex<ModelSession>,
     scale: f32,
     strength: f32,
 ) -> Result<RgbImage> {
@@ -124,7 +124,7 @@ pub fn deblur(
     } else {
         imageops::resize(&full, sw, sh, FilterType::Triangle)
     };
-    let sharp = crate::ai::tiling::run_ai_deblur(&small, session, &|_: f32| {})?;
+    let sharp = crate::ai::tiling::run_ai_deblur(&small, session, &|_: f32| true)?;
     let mut change = small;
     change
         .par_iter_mut()

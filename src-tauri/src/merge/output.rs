@@ -217,6 +217,8 @@ pub fn save_output(output: MergeOutput) -> Result<String, String> {
                 content: DngContent::Merge,
                 as_shot_neutral: DngDescription::NEUTRAL,
                 metadata: None,
+                camera_match: None,
+                finished: false,
             };
             (encode_linear_dng(&output.image, &description)?, "dng")
         }

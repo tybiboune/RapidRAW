@@ -1,9 +1,14 @@
 use crate::adjustments::capture_sharpening::Capture;
 use crate::decode::as_shot::AsShot;
+use crate::decode::camera_match::{self, CameraMatch};
 use crate::decode::demosaic::{Mosaic, black_levels, mosaic_domain};
 use crate::decode::develop::{self, Camera, Finish};
 use crate::decode::hot_pixels::repair_hot_pixels;
+use crate::decode::image_loader::{
+    UNCALIBRATED, adobe_rgb_to_srgb, embedded_raw_preview, is_exif_adobe_rgb,
+};
 use crate::decode::white_balance::WhiteBalance;
+use crate::metadata::exif_processing::read_exif;
 use crate::render::color_space::{GamutCompression, fit_gamut, gamut_limits, srgb_to_working};
 use crate::render::geometry::apply_orientation;
 use crate::render::image_processing::smoothstep;
@@ -11,7 +16,9 @@ use anyhow::{Result, anyhow};
 use glam::Vec3;
 use image::{DynamicImage, ImageBuffer, Rgb};
 use rawler::{
-    decoders::{Decoder, Orientation, RawDecodeParams},
+    decoders::{
+        Decoder, Orientation, RawDecodeParams, RawMetadata, WellKnownIFD, rw2::PanasonicTag,
+    },
     dng::opcodes::{Opcode, OpcodeStage},
     imgop::{
         Dim2, Point, Rect, matrix::FlatMatrix, raw::apply_linearization_table, xyz::Illuminant,
@@ -29,16 +36,21 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-fn metadata_orientation(decoder: &dyn Decoder, source: &RawSource) -> Result<Orientation> {
-    let metadata = decoder.raw_metadata(source, &RawDecodeParams::default())?;
-    Ok(metadata
+fn exif_orientation(metadata: &RawMetadata) -> Orientation {
+    metadata
         .exif
         .orientation
         .and_then(Orientation::from_u16)
-        .unwrap_or(Orientation::Normal))
+        .unwrap_or(Orientation::Normal)
+}
+
+fn metadata_orientation(decoder: &dyn Decoder, source: &RawSource) -> Result<Orientation> {
+    let metadata = decoder.raw_metadata(source, &RawDecodeParams::default())?;
+    Ok(exif_orientation(&metadata))
 }
 
 const HIGHLIGHT_HEADROOM: f32 = 1000.0;
+const MATCH_PREVIEW_SIZE: u32 = 480;
 
 thread_local! {
     static READING_PREFIX: Cell<bool> = const { Cell::new(false) };
@@ -79,18 +91,49 @@ pub fn read_from_prefix<T>(
     read(file_bytes, true)
 }
 
-pub fn extract_embedded_preview(file_bytes: &[u8]) -> Option<DynamicImage> {
+fn panasonic_preview_exif(decoder: &dyn Decoder, source: &RawSource) -> Option<exif::Exif> {
+    let root = decoder
+        .ifd(source, &RawDecodeParams::default(), WellKnownIFD::Root)
+        .ok()??;
+    read_exif(
+        root.get_entry(PanasonicTag::JpegData)?
+            .value
+            .get_data()
+            .ok()?,
+    )
+}
+
+pub fn extract_embedded_preview(file_bytes: &[u8], min_size: u32) -> Option<DynamicImage> {
     read_from_prefix(file_bytes, |bytes, whole_file| {
         let source = RawSource::new_from_slice(bytes);
         let decoder = rawler::get_decoder(&source).ok()?;
-        let orientation = match metadata_orientation(decoder.as_ref(), &source) {
-            Ok(orientation) => orientation,
-            Err(_) if whole_file => Orientation::Normal,
-            Err(_) => return None,
+        let params = RawDecodeParams::default();
+        let metadata = decoder.raw_metadata(&source, &params).ok();
+        if metadata.is_none() && !whole_file {
+            return None;
+        }
+        let preview = decoder.preview_image(&source, &params).ok().flatten();
+        let preview = match preview {
+            Some(preview) if preview.width().max(preview.height()) >= min_size => preview,
+            small => decoder
+                .full_image(&source, &params)
+                .ok()
+                .flatten()
+                .or(small)?,
         };
-        let preview = decoder
-            .full_image(&source, &RawDecodeParams::default())
-            .ok()??;
+        let is_adobe_rgb = metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.exif.color_space == Some(UNCALIBRATED))
+            || panasonic_preview_exif(decoder.as_ref(), &source)
+                .is_some_and(|exif| is_exif_adobe_rgb(&exif));
+        let preview = if is_adobe_rgb {
+            adobe_rgb_to_srgb(preview)
+        } else {
+            preview
+        };
+        let orientation = metadata
+            .as_ref()
+            .map_or(Orientation::Normal, exif_orientation);
         Some(apply_orientation(preview, orientation))
     })
 }
@@ -209,14 +252,47 @@ impl CameraToWorking {
     }
 }
 
+pub struct Developed {
+    pub image: DynamicImage,
+    pub capture: Capture,
+    pub camera_match: Option<CameraMatch>,
+}
+
 pub fn develop_raw_image(
     file_bytes: &[u8],
+    fast_demosaic: bool,
+    highlight_compression: f32,
+    denoise: f32,
+    remove_hot_pixels: bool,
+    match_camera: bool,
+    cancel_token: Option<(Arc<AtomicUsize>, usize)>,
+) -> Result<Developed> {
+    develop_raw_image_matching(
+        file_bytes,
+        file_bytes,
+        fast_demosaic,
+        highlight_compression,
+        denoise,
+        remove_hot_pixels,
+        match_camera,
+        cancel_token,
+    )
+}
+
+/// Develops a raw and matches it to the preview embedded in `preview_bytes`. A photo developed from a DNG
+/// made of it (by Adobe DNG Converter or PhotoLab) is matched to its own camera JPEG: the DNG's preview is
+/// the look of the program that wrote it.
+#[allow(clippy::too_many_arguments)]
+pub fn develop_raw_image_matching(
+    file_bytes: &[u8],
+    preview_bytes: &[u8],
     fast_demosaic: bool,
     _highlight_compression: f32,
     denoise: f32,
     remove_hot_pixels: bool,
+    match_camera: bool,
     cancel_token: Option<(Arc<AtomicUsize>, usize)>,
-) -> Result<(DynamicImage, Capture)> {
+) -> Result<Developed> {
     let check_cancel = || -> Result<()> {
         if let Some((tracker, generation)) = &cancel_token
             && tracker.load(Ordering::SeqCst) != *generation
@@ -251,10 +327,9 @@ pub fn develop_raw_image(
     let mut camera_to_working = CameraToWorking::new(&raw_image);
     // A DNG exported here holds colours already inside the working space (see merge::dng): they are
     // taken as they are, without the gamut compression a camera's colours get
-    if !matches!(raw_image.photometric, RawPhotometricInterpretation::Cfa(_))
-        && let Some(camera_to_working) = camera_to_working.as_mut()
-        && crate::merge::dng::is_export_dng(file_bytes)
-    {
+    let exported_here = !matches!(raw_image.photometric, RawPhotometricInterpretation::Cfa(_))
+        && crate::merge::dng::is_export_dng(file_bytes);
+    if exported_here && let Some(camera_to_working) = camera_to_working.as_mut() {
         camera_to_working.compression = [None; 3];
         raw_image.whitelevel.0.fill(1);
     }
@@ -273,6 +348,20 @@ pub fn develop_raw_image(
         denoise,
         floor,
     };
+    let fit_camera = |size: Dim2, camera: &(dyn Fn(usize, usize) -> [f32; 3] + Sync)| {
+        let to_working = camera_to_working.as_ref().filter(|_| match_camera)?;
+        if exported_here {
+            return crate::merge::dng::stored_camera_match(file_bytes);
+        }
+        catch_unwind(AssertUnwindSafe(|| {
+            let preview = embedded_raw_preview(preview_bytes, "", MATCH_PREVIEW_SIZE)?;
+            let scene =
+                camera_match::scene_proxy((size.w, size.h), camera, |p| to_working.pixel(&p));
+            camera_match::fit(&scene, &preview)
+        }))
+        .ok()
+        .flatten()
+    };
 
     if cfa_balance.is_some() {
         check_cancel()?;
@@ -284,26 +373,46 @@ pub fn develop_raw_image(
         check_cancel()?;
         let camera = camera_to_working.camera(wb, clamp_limit);
         let finish = finish(Some(camera), mosaic.floor());
-        let (radius, image) = if fast_demosaic {
+        let binned = || {
             let (data, dim) = mosaic.bin();
-            check_cancel()?;
             let crop = default_crop(
                 raw_image.crop_area,
                 raw_image.active_area,
                 raw_image.dim(),
                 dim,
             );
-            let image = develop::finish_rgb(
-                &crop_rows(&data, dim.w, crop),
-                crop.d.w as u32,
-                crop.d.h as u32,
-                &finish,
-            );
+            (data, dim.w, crop)
+        };
+        let fit_binned = |data: &[[f32; 3]], stride: usize, crop: Rect| {
+            fit_camera(crop.d, &|x, y| {
+                let p = data[(crop.p.y + y) * stride + crop.p.x + x];
+                std::array::from_fn(|c| p[c] / wb[c])
+            })
+        };
+        let mut camera_match = None;
+        let (radius, image) = if fast_demosaic {
+            let (data, stride, crop) = binned();
+            check_cancel()?;
+            let image = rayon::in_place_scope(|scope| {
+                scope.spawn(|_| camera_match = fit_binned(&data, stride, crop));
+                develop::finish_rgb(
+                    &crop_rows(&data, stride, crop),
+                    crop.d.w as u32,
+                    crop.d.h as u32,
+                    &finish,
+                )
+            });
             (None, image)
         } else {
             let mut radius = None;
             let image = rayon::in_place_scope(|scope| {
                 scope.spawn(|_| radius = mosaic.blur_radius());
+                if match_camera {
+                    scope.spawn(|_| {
+                        let (data, stride, crop) = binned();
+                        camera_match = fit_binned(&data, stride, crop);
+                    });
+                }
                 mosaic.develop(
                     mosaic_crop(&raw_image, mosaic.domain()),
                     &finish,
@@ -316,7 +425,11 @@ pub fn develop_raw_image(
             radius,
             camera: Some(camera.matrix),
         };
-        return Ok((DynamicImage::ImageRgb32F(image), capture));
+        return Ok(Developed {
+            image: DynamicImage::ImageRgb32F(image),
+            capture,
+            camera_match,
+        });
     }
 
     check_cancel()?;
@@ -332,6 +445,14 @@ pub fn develop_raw_image(
     };
     let (width, channels) = (raw_image.width, raw_image.cpp);
     let crop = linear_crop(&raw_image);
+    let camera_match = (channels == 3)
+        .then(|| {
+            fit_camera(crop.d, &|x, y| {
+                let at = ((crop.p.y + y) * width + crop.p.x + x) * channels;
+                std::array::from_fn(|c| data[at + c])
+            })
+        })
+        .flatten();
 
     if let (Some(wb), Some(camera_to_working), 3) = (cfa_balance, &camera_to_working, channels) {
         let camera = camera_to_working.camera(wb, clamp_limit);
@@ -349,7 +470,11 @@ pub fn develop_raw_image(
             crop.d.h as u32,
             &finish(Some(camera), [0.0; 3]),
         );
-        return Ok((DynamicImage::ImageRgb32F(image), capture));
+        return Ok(Developed {
+            image: DynamicImage::ImageRgb32F(image),
+            capture,
+            camera_match,
+        });
     }
 
     let data = match (channels, &camera_to_working) {
@@ -381,13 +506,14 @@ pub fn develop_raw_image(
     check_cancel()?;
 
     let image = rgb_pixels_to_rgb(data, crop.d.w as u32, crop.d.h as u32)?;
-    Ok((
-        develop::enhance(
+    Ok(Developed {
+        image: develop::enhance(
             apply_orientation(DynamicImage::ImageRgb32F(image), orientation),
             denoise,
         ),
-        Capture::default(),
-    ))
+        capture: Capture::default(),
+        camera_match,
+    })
 }
 
 fn apply_opcodes(raw_image: &mut RawImage, stage: OpcodeStage) {
@@ -589,6 +715,30 @@ fn cfa_white_balance(raw_image: &RawImage) -> Option<[f32; 3]> {
     }
 }
 
+/// The match of a raw to its camera's JPEG, fitted on what the photo is developed from: its DxO denoised
+/// DNG or an HE NEF's converted DNG where there is one, always against the preview of the raw itself.
+pub fn read_camera_match(file_bytes: &[u8], source_path: &Path) -> Option<CameraMatch> {
+    if let Some(stored) = crate::merge::dng::stored_camera_match(file_bytes) {
+        return Some(stored);
+    }
+    let fit = |developed_from: &[u8]| {
+        catch_unwind(AssertUnwindSafe(|| {
+            develop_raw_image_matching(developed_from, file_bytes, true, 0.0, 0.0, true, true, None)
+        }))
+        .ok()?
+        .ok()?
+        .camera_match
+    };
+    let fit_file = |path: std::path::PathBuf| {
+        let bytes = crate::library::file_ops::read_file_mapped(&path).ok()?;
+        fit(&bytes)
+    };
+    crate::integrations::dxo::existing_denoised(source_path)
+        .and_then(fit_file)
+        .or_else(|| fit(file_bytes))
+        .or_else(|| crate::decode::dng_converter::converted_dng(source_path).and_then(fit_file))
+}
+
 /// What a raw says about how it was shot: its white balance and the exposure it was meant to have. The
 /// flag says whether that is all of it - `false` only for an HE NEF whose DNG is not made yet, whose
 /// white balance is the reference one for now and should be read again once the DNG is there.
@@ -640,6 +790,8 @@ pub fn read_as_shot(file_bytes: &[u8], source_path: &Path) -> Option<(AsShot, bo
                         false,
                     ),
                     source_peak: 1.0,
+                    camera_match: None,
+                    finished: false,
                 },
                 white_balance.is_some(),
             ));
@@ -666,6 +818,8 @@ pub fn read_as_shot(file_bytes: &[u8], source_path: &Path) -> Option<(AsShot, bo
                 is_monochrome,
             ),
             source_peak: 1.0,
+            camera_match: None,
+            finished: crate::merge::dng::is_finished_dng(file_bytes),
         },
         true,
     ))

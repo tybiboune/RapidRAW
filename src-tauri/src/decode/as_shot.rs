@@ -1,4 +1,5 @@
 use crate::decode::baseline_exposure::RawExposure;
+use crate::decode::camera_match::CameraMatch;
 use crate::decode::formats::is_raw_file;
 use crate::decode::white_balance::WhiteBalance;
 
@@ -17,6 +18,12 @@ pub struct AsShot {
     pub white_balance: WhiteBalance,
     pub exposure: RawExposure,
     pub source_peak: f32,
+    #[serde(default)]
+    pub camera_match: Option<CameraMatch>,
+    /// The file is a finished photo in a raw's clothes (a DNG exported here with everything baked in): it is
+    /// linear like a raw, and already has its look, so none of a raw's rendering is added to it.
+    #[serde(default)]
+    pub finished: bool,
 }
 
 impl AsShot {
@@ -25,6 +32,8 @@ impl AsShot {
             white_balance: WhiteBalance::reference(),
             exposure: RawExposure::default(),
             source_peak: 1.0,
+            camera_match: None,
+            finished: false,
         }
     }
 }
@@ -48,7 +57,15 @@ pub fn as_shot_from_bytes(path: &str, file_bytes: &[u8]) -> AsShot {
 /// The as-shot values and whether they are all there (see `raw_processing::read_as_shot`).
 fn read_from_bytes(source_path: &str, file_bytes: &[u8]) -> Option<(AsShot, bool)> {
     if is_raw_file(source_path) {
-        return crate::decode::raw_processing::read_as_shot(file_bytes, Path::new(source_path));
+        let source = Path::new(source_path);
+        let (as_shot, complete) = crate::decode::raw_processing::read_as_shot(file_bytes, source)?;
+        return Some((
+            AsShot {
+                camera_match: crate::decode::raw_processing::read_camera_match(file_bytes, source),
+                ..as_shot
+            },
+            complete,
+        ));
     }
     if crate::decode::formats::is_video_file(source_path) {
         let source_peak = crate::video::ffmpeg::probe(Path::new(source_path))
@@ -87,7 +104,38 @@ pub fn record_source_peak(path: &str, peak: f32) {
 }
 
 pub fn remember(path: &str, as_shot: AsShot) {
-    update(path, |_| as_shot);
+    update(path, |cached| cached.unwrap_or(as_shot));
+}
+
+pub fn has_camera_match(path: &str) -> bool {
+    cached(path).is_some_and(|as_shot| as_shot.camera_match.is_some())
+}
+
+pub fn record_camera_match(path: &str, file_bytes: &[u8], camera_match: Option<CameraMatch>) {
+    let source_path = parse_virtual_path(path).0;
+    let (as_shot, complete) = cached(path)
+        .map(|cached| (cached, true))
+        .or_else(|| crate::decode::raw_processing::read_as_shot(file_bytes, &source_path))
+        .unwrap_or_else(|| (AsShot::reference(), true));
+    if !complete {
+        return;
+    }
+    update(path, |cached| AsShot {
+        camera_match: camera_match.or(cached.and_then(|cached| cached.camera_match)),
+        ..as_shot
+    });
+}
+
+fn cached(path: &str) -> Option<AsShot> {
+    let (source_path, _) = parse_virtual_path(path);
+    let source_path = source_path.to_string_lossy();
+    let fingerprint = fingerprint(&source_path);
+    as_shot_cache()
+        .lock()
+        .unwrap()
+        .get(source_path.as_ref())
+        .filter(|(cached_fingerprint, _)| *cached_fingerprint == fingerprint)
+        .map(|(_, as_shot)| *as_shot)
 }
 
 fn update(path: &str, change: impl FnOnce(Option<AsShot>) -> AsShot) {
@@ -103,24 +151,16 @@ fn update(path: &str, change: impl FnOnce(Option<AsShot>) -> AsShot) {
 }
 
 fn cached_or_read(path: &str, read: impl FnOnce(&str) -> Option<(AsShot, bool)>) -> AsShot {
-    let (source_path, _) = parse_virtual_path(path);
-    let source_path = source_path.to_string_lossy().to_string();
-    let fingerprint = fingerprint(&source_path);
-    if let Some((cached_fingerprint, cached)) = as_shot_cache().lock().unwrap().get(&source_path)
-        && *cached_fingerprint == fingerprint
-    {
-        return *cached;
+    if let Some(cached) = cached(path) {
+        return cached;
     }
-
-    let (as_shot, complete) = read(&source_path).unwrap_or_else(|| (AsShot::reference(), true));
-
+    let (source_path, _) = parse_virtual_path(path);
+    let (as_shot, complete) =
+        read(&source_path.to_string_lossy()).unwrap_or_else(|| (AsShot::reference(), true));
     // An HE NEF read before its DNG was made has only part of its as-shot values; it is read again next
     // time rather than kept so for the session.
     if complete {
-        as_shot_cache()
-            .lock()
-            .unwrap()
-            .insert(source_path, (fingerprint, as_shot));
+        update(path, |_| as_shot);
     }
     as_shot
 }

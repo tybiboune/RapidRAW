@@ -5,11 +5,11 @@ share the **Strength** slider (the setting is still `skinRenewal`, so older edit
 find the face with the Skin tool's own face map, and all three are worked out once and kept as a change, so moving the
 slider never redoes the work.
 
-| Method                     | What it does                                                                                                              | Strong at                            | Leaves alone                                                |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------- |
-| **Renewal**                | PiXimperfect's "one-minute retouch": a median base, a new pore grain, the original's finest detail (docs/SKIN-RENEWAL.md) | badly marked skin                    | the face's shape                                            |
-| **Natural (dodge & burn)** | evens the light and shade between the size of a pore and the size of the face's shapes; takes the spots out               | already decent skin to make flawless | every pore, the beard, freckles, the face's shape and light |
-| **AI (learned)**           | Alibaba's ABPN, trained on retouched portraits: fills the spots with skin, then evens the skin with a learned blend layer | a "retoucher's look" in one click    | the eyes, lips, hair (it was trained to touch skin only)    |
+| Method                     | What it does                                                                                                                | Strong at                            | Leaves alone                                                |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------- |
+| **Renewal**                | PiXimperfect's "one-minute retouch": a median base, a new skin texture, the original's finest detail (docs/SKIN-RENEWAL.md) | badly marked skin                    | the face's shape                                            |
+| **Natural (dodge & burn)** | evens the light and shade between the size of a pore and the size of the face's shapes; takes the spots out                 | already decent skin to make flawless | every pore, the beard, freckles, the face's shape and light |
+| **AI (learned)**           | Alibaba's ABPN, trained on retouched portraits: fills the spots with skin, then evens the skin with a learned blend layer   | a "retoucher's look" in one click    | the eyes, lips, hair (it was trained to touch skin only)    |
 
 The Skin tool's sliders below (Spots, Redness, Pigment, Tone, Shine, Lines, Under eyes) still work on top of whichever
 method is chosen.

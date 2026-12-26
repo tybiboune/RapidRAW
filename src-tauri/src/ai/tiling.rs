@@ -1,8 +1,8 @@
-use crate::ai::models::{DENOISE_OUTPUT, GpuOutOfMemory, gpu_inference, make_room_on_gpu};
-use anyhow::Result;
+use crate::ai::models::{DENOISE_OUTPUT, INVALID_OUTPUT, ModelSession};
+use anyhow::{Result, ensure};
 use image::{DynamicImage, Rgb32FImage};
 use ndarray::Array4;
-use ort::session::Session;
+use ort::session::{OutputSelector, RunOptions};
 use ort::value::Tensor;
 use rayon::prelude::*;
 use std::sync::Mutex;
@@ -47,9 +47,6 @@ const UPSCALE4_TILE: TileParams = TileParams {
     overlap: 16,
     output: "output",
 };
-
-/// The name of the shake reduction model's picture output.
-const SHAKE_REDUCTION_OUTPUT: &str = "output";
 
 #[inline]
 fn mirror_coord(c: i32, size: i32) -> i32 {
@@ -115,46 +112,38 @@ fn tile_blend_weights(params: TileParams) -> Vec<f32> {
 /// Runs a network on one tile (1Ã—3Ã—csÃ—cs, floats) and returns its picture of the same or scaled size.
 type Infer<'a> = &'a (dyn Fn(Array4<f32>) -> Result<Array4<f32>> + Sync);
 
-fn run_plain(session: &Mutex<Session>, tile: Array4<f32>) -> Result<Array4<f32>> {
-    let t_input = Tensor::from_array(tile)?;
-    let mut sess = session.lock().unwrap();
-    let outputs = gpu_inference(sess.run(ort::inputs![t_input]))?;
-    outputs[0]
-        .try_extract_array::<f32>()?
-        .as_standard_layout()
-        .into_owned()
-        .into_dimensionality::<ndarray::Ix4>()
-        .map_err(|e| anyhow::anyhow!("Unexpected output shape: {}", e))
+/// One tile through a network, whose picture is the output named `output`. A picture with values that are not
+/// numbers is an error, so that the network is run again on the CPU.
+fn run_network(
+    session: &Mutex<ModelSession>,
+    tile: Array4<f32>,
+    output: &'static str,
+) -> Result<Array4<f32>> {
+    run_unchecked(session, tile, output, |tile| {
+        ensure!(tile.iter().all(|v| v.is_finite()), INVALID_OUTPUT);
+        Ok(())
+    })
 }
 
-/// One tile through a network whose picture is the output named `name`.
-fn run_named(session: &Mutex<Session>, tile: Array4<f32>, name: &str) -> Result<Array4<f32>> {
-    let t_input = Tensor::from_array(tile)?;
-    let mut sess = session.lock().unwrap();
-    let outputs = gpu_inference(sess.run(ort::inputs![t_input]))?;
-    outputs[name]
-        .try_extract_array::<f32>()?
-        .as_standard_layout()
-        .into_owned()
-        .into_dimensionality::<ndarray::Ix4>()
-        .map_err(|e| anyhow::anyhow!("Unexpected output shape: {}", e))
-}
-
-fn out_of_memory(result: &Result<Array4<f32>>) -> bool {
-    result
-        .as_ref()
-        .is_err_and(|e| e.downcast_ref::<GpuOutOfMemory>().is_some())
-}
-
-/// One tile through the network. When the GPU has run out of video memory, the cached sessions are
-/// dropped: DirectML cannot go on with a session that ran out, so the next attempt builds a fresh one,
-/// with the memory the others held free for it.
-fn infer_within_memory(infer: Infer, tile: Array4<f32>) -> Result<Array4<f32>> {
-    let result = infer(tile);
-    if out_of_memory(&result) {
-        make_room_on_gpu();
-    }
-    result
+fn run_unchecked(
+    session: &Mutex<ModelSession>,
+    tile: Array4<f32>,
+    output: &'static str,
+    check: impl Fn(&Array4<f32>) -> Result<()>,
+) -> Result<Array4<f32>> {
+    let input = Tensor::from_array(tile)?;
+    let options = RunOptions::new()?.with_outputs(OutputSelector::no_default().with(output));
+    session.lock().unwrap().run(|session| {
+        let outputs = session.run_with_options(ort::inputs![&input], &options)?;
+        let picture = outputs[0]
+            .try_extract_array::<f32>()?
+            .as_standard_layout()
+            .into_owned()
+            .into_dimensionality::<ndarray::Ix4>()
+            .map_err(|e| anyhow::anyhow!("Unexpected output shape: {}", e))?;
+        check(&picture)?;
+        Ok(picture)
+    })
 }
 
 fn run_tiled(
@@ -162,7 +151,7 @@ fn run_tiled(
     infer: Infer,
     params: TileParams,
     scale: u32,
-    on_progress: &dyn Fn(f32),
+    on_progress: &(dyn Fn(f32) -> bool + Sync),
 ) -> Result<Rgb32FImage> {
     let s = scale as usize;
     let (width, height) = (img.width() as usize, img.height() as usize);
@@ -189,8 +178,12 @@ fn run_tiled(
         let (sender, receiver) = std::sync::mpsc::sync_channel::<Result<Array4<f32>>>(1);
         let origins_ref = &origins;
         scope.spawn(move || {
-            for &(y0, x0) in origins_ref {
-                let tile = infer_within_memory(infer, extract_tile_mirror(img, x0, y0, params.cs));
+            for (i, &(y0, x0)) in origins_ref.iter().enumerate() {
+                let tile = if on_progress(i as f32 / total as f32) {
+                    infer(extract_tile_mirror(img, x0, y0, params.cs))
+                } else {
+                    Err(anyhow::anyhow!("Generation was cancelled"))
+                };
                 let failed = tile.is_err();
                 if sender.send(tile).is_err() || failed {
                     break;
@@ -198,8 +191,7 @@ fn run_tiled(
             }
         });
 
-        for (i, (&(y0, x0), tile)) in origins.iter().zip(receiver).enumerate() {
-            on_progress(i as f32 / total as f32);
+        for (&(y0, x0), tile) in origins.iter().zip(receiver) {
             let tile = tile?;
             let (tile_h, tile_w) = (tile.dim().2, tile.dim().3);
             if tile_h < params.cs * s || tile_w < params.cs * s {
@@ -262,27 +254,27 @@ fn run_tiled(
 
 pub fn run_ai_denoise(
     rgb_img: &Rgb32FImage,
-    session: &Mutex<Session>,
-    on_progress: &dyn Fn(f32),
+    session: &Mutex<ModelSession>,
+    on_progress: &(dyn Fn(f32) -> bool + Sync),
 ) -> Result<DynamicImage> {
-    let infer = |tile| run_named(session, tile, DENOISE_TILE.output);
+    let infer = |tile| run_network(session, tile, DENOISE_TILE.output);
     let out = run_tiled(rgb_img, &infer, DENOISE_TILE, 1, on_progress)?;
     Ok(DynamicImage::ImageRgb32F(out))
 }
 
 pub fn run_ai_upscale(
     rgb_img: &Rgb32FImage,
-    session: &Mutex<Session>,
+    session: &Mutex<ModelSession>,
     scale: u32,
-    on_progress: &dyn Fn(f32),
+    on_progress: &(dyn Fn(f32) -> bool + Sync),
 ) -> Result<Rgb32FImage> {
-    let infer = |tile| run_plain(session, tile);
-    let tile = if scale == 4 {
+    let params = if scale == 4 {
         UPSCALE4_TILE
     } else {
         UPSCALE_TILE
     };
-    run_tiled(rgb_img, &infer, tile, scale, on_progress)
+    let infer = |tile| run_network(session, tile, params.output);
+    run_tiled(rgb_img, &infer, params, scale, on_progress)
 }
 
 const DEBLUR_TILE: TileParams = TileParams {
@@ -326,11 +318,12 @@ fn kept_if_sound(source: Array4<f32>, output: Array4<f32>) -> Array4<f32> {
 
 pub fn run_ai_deblur(
     rgb_img: &Rgb32FImage,
-    session: &Mutex<Session>,
-    on_progress: &dyn Fn(f32),
+    session: &Mutex<ModelSession>,
+    on_progress: &(dyn Fn(f32) -> bool + Sync),
 ) -> Result<Rgb32FImage> {
     let infer = |tile: Array4<f32>| {
-        let output = run_plain(session, tile.clone())?;
+        // a tile the network broke is replaced by the picture, so it is not an error here
+        let output = run_unchecked(session, tile.clone(), DEBLUR_TILE.output, |_| Ok(()))?;
         Ok(kept_if_sound(tile, output))
     };
     run_tiled(rgb_img, &infer, DEBLUR_TILE, 1, on_progress)
@@ -350,9 +343,9 @@ const RAWFORGE_TILE: TileParams = TileParams {
 /// The ISO is passed to the network as ISO / 6400, in half precision, as RawForge does.
 pub fn run_rawforge_denoise(
     rgb_img: &Rgb32FImage,
-    session: &Mutex<Session>,
+    session: &Mutex<ModelSession>,
     iso: u32,
-    on_progress: &dyn Fn(f32),
+    on_progress: &(dyn Fn(f32) -> bool + Sync),
 ) -> Result<DynamicImage> {
     use half::f16;
 
@@ -361,16 +354,15 @@ pub fn run_rawforge_denoise(
         tile.mapv_inplace(|v| v.clamp(0.0, 1.0));
         let input = Tensor::from_array(tile.mapv(f16::from_f32))?;
         let cond = Tensor::from_array(cond.clone())?;
-        let mut sess = session.lock().unwrap();
-        let outputs = gpu_inference(sess.run(ort::inputs!["input" => input, "cond" => cond]))?;
-        let out = outputs[0]
-            .try_extract_array::<f16>()?
-            .mapv(|v| v.to_f32())
-            .as_standard_layout()
-            .into_owned()
-            .into_dimensionality::<ndarray::Ix4>()
-            .map_err(|e| anyhow::anyhow!("Unexpected output shape: {}", e))?;
-        Ok(out)
+        session.lock().unwrap().run(|session| {
+            let outputs = session.run(ort::inputs!["input" => &input, "cond" => &cond])?;
+            let out = outputs[0].try_extract_array::<f16>()?.mapv(|v| v.to_f32());
+            ensure!(out.iter().all(|v| v.is_finite()), INVALID_OUTPUT);
+            out.as_standard_layout()
+                .into_owned()
+                .into_dimensionality::<ndarray::Ix4>()
+                .map_err(|e| anyhow::anyhow!("Unexpected output shape: {}", e))
+        })
     };
     let out = run_tiled(rgb_img, &infer, RAWFORGE_TILE, 1, on_progress)?;
     Ok(DynamicImage::ImageRgb32F(out))
@@ -378,10 +370,10 @@ pub fn run_rawforge_denoise(
 
 pub fn run_ai_shake_reduction(
     rgb_img: &Rgb32FImage,
-    session: &Mutex<Session>,
-    on_progress: &dyn Fn(f32),
+    session: &Mutex<ModelSession>,
+    on_progress: &(dyn Fn(f32) -> bool + Sync),
 ) -> Result<Rgb32FImage> {
-    let infer = |tile| run_named(session, tile, SHAKE_REDUCTION_OUTPUT);
+    let infer = |tile| run_network(session, tile, SHAKE_REDUCTION_TILE.output);
     run_tiled(rgb_img, &infer, SHAKE_REDUCTION_TILE, 1, on_progress)
 }
 
@@ -423,13 +415,11 @@ mod tests {
         img.iter_mut().for_each(|v| *v = srgb_to_linear(*v));
 
         let session = Mutex::new(
-            Session::builder(crate::ai::models::environment().expect("ort"))
-                .unwrap()
-                .commit_from_file(&model)
+            crate::ai::models::prepared_session(std::path::Path::new(&model), false)
                 .expect("load model"),
         );
         let start = std::time::Instant::now();
-        let result = run_rawforge_denoise(&img, &session, iso, &|_| {})
+        let result = run_rawforge_denoise(&img, &session, iso, &|_| true)
             .expect("denoise")
             .into_rgb32f();
         println!("rawforge took {:.1}s", start.elapsed().as_secs_f32());
@@ -451,7 +441,7 @@ mod tests {
             image::Rgb([v, 1.0 - v, v * 0.5])
         });
         let same = |tile: Array4<f32>| -> Result<Array4<f32>> { Ok(tile) };
-        let out = run_tiled(&img, &same, DEBLUR_TILE, 1, &|_| {}).unwrap();
+        let out = run_tiled(&img, &same, DEBLUR_TILE, 1, &|_| true).unwrap();
         let worst = out
             .as_raw()
             .iter()

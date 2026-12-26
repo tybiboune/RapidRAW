@@ -60,19 +60,35 @@ pub fn save_image_with_metadata(
 
     let is_srgb = export_settings.color_space_for(&extension) == OutputColorSpace::Srgb;
     let tiff_metadata =
-        if export_settings.keep_metadata && matches!(extension.as_str(), "tif" | "tiff" | "dng") {
-            export_metadata::collect_metadata_from_source(
+        export_settings.keep_metadata && matches!(extension.as_str(), "tif" | "tiff" | "dng");
+    let tiff_exif = tiff_metadata
+        .then(|| {
+            export_metadata::export_exif(
                 source_path_str,
                 export_settings.strip_gps,
                 Some(image.dimensions()),
                 is_srgb,
+                export_xmp,
             )
-        } else {
-            None
-        };
+        })
+        .flatten();
+    let tiff_xmp = tiff_metadata
+        .then(|| {
+            export_metadata::export_xmp_packet(
+                source_path_str,
+                export_settings.strip_gps,
+                export_xmp,
+            )
+        })
+        .flatten();
 
-    let mut image_bytes =
-        encode_image_to_bytes(image, &extension, export_settings, tiff_metadata.as_ref())?;
+    let mut image_bytes = encode_image_to_bytes(
+        image,
+        &extension,
+        export_settings,
+        tiff_exif.as_ref(),
+        tiff_xmp.as_deref(),
+    )?;
 
     if export_settings.keep_metadata {
         export_metadata::write_image_with_metadata(
@@ -204,6 +220,7 @@ pub fn encode_image_to_bytes(
     output_format: &str,
     export_settings: &ExportSettings,
     tiff_metadata: Option<&little_exif::metadata::Metadata>,
+    tiff_xmp: Option<&str>,
 ) -> Result<Vec<u8>, String> {
     let jpeg_quality = export_settings.jpeg_quality;
     let color_space = export_settings.color_space_for(output_format);
@@ -319,6 +336,7 @@ pub fn encode_image_to_bytes(
                 image,
                 samples,
                 tiff_metadata,
+                tiff_xmp,
                 Some(color_space.icc_profile()),
                 export_settings.dpi,
             );
@@ -372,6 +390,8 @@ pub fn encode_rendered_dng(
             content: DngContent::Rendered,
             as_shot_neutral: DngDescription::NEUTRAL,
             metadata,
+            camera_match: None,
+            finished: true,
         },
     )
 }

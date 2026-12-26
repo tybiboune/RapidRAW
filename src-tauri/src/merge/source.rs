@@ -100,7 +100,12 @@ impl<'a> SourceLoader<'a> {
         .map_err(|e| format!("Failed to load image {}: {}", path, e))?;
         let linear_raw = is_raw && self.linear_raw;
         if is_raw && !linear_raw {
-            apply_cpu_default_raw_processing(&mut dynamic_image);
+            if crate::merge::dng::is_finished_dng(&file_bytes) {
+                dynamic_image =
+                    crate::render::image_processing::apply_linear_to_srgb(dynamic_image);
+            } else {
+                apply_cpu_default_raw_processing(&mut dynamic_image);
+            }
         } else if !is_raw {
             crate::decode::hdr_source::roll_off_encoded(
                 &mut dynamic_image,
