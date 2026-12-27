@@ -15,7 +15,9 @@ use crate::decode::formats::is_raw_file;
 use crate::decode::image_loader::prepare_base_image;
 use crate::decode::white_balance::{WhiteBalance, camera_to_working};
 use crate::library::sidecars::parse_virtual_path;
-use crate::merge::dng::{DngContent, DngDescription, color_matrix, encode_linear_dng};
+use crate::merge::dng::{
+    DngCompression, DngContent, DngDescription, color_matrix, encode_linear_dng,
+};
 use crate::merge::raster::Raster;
 use crate::render::gpu::context::GpuContext;
 use glam::{DVec3, Mat3, Vec3};
@@ -115,6 +117,7 @@ pub fn encode_scene_dng(
     shot: &AsShot,
     baseline_exposure: f32,
     metadata: Option<&Metadata>,
+    compression: DngCompression,
 ) -> Result<Vec<u8>, String> {
     let neutral = as_shot_neutral(shot.white_balance);
     let to_camera = camera_from_working(neutral)?;
@@ -142,6 +145,7 @@ pub fn encode_scene_dng(
             metadata,
             camera_match: shot.camera_match,
             finished: shot.finished,
+            compression,
         },
     )
 }
@@ -154,6 +158,7 @@ pub fn encode_repairs_dng(
     adjustments: &Value,
     settings: &AppSettings,
     metadata: Option<&Metadata>,
+    compression: DngCompression,
 ) -> Result<Vec<u8>, String> {
     let baked = baked_adjustments(adjustments);
     let base = prepare_base_image(developed, path, &baked);
@@ -169,6 +174,7 @@ pub fn encode_repairs_dng(
         shot.exposure
             .compensation(BaselineOptions::from_settings(settings)),
         metadata,
+        compression,
     )
 }
 
@@ -251,24 +257,37 @@ mod tests {
             camera_match: Some(camera_match),
             ..AsShot::reference()
         };
-        let bytes = encode_scene_dng(&picture(), &shot, 0.35, None).unwrap();
-
-        let developed = crate::decode::raw_processing::develop_raw_image(
-            &bytes, false, 0.0, 0.0, false, true, None,
-        )
-        .expect("the DNG develops");
-        assert_eq!(developed.camera_match, Some(camera_match));
-        let developed = developed.image.to_rgb32f();
+        let encode =
+            |compression| encode_scene_dng(&picture(), &shot, 0.35, None, compression).unwrap();
         let expected = picture().to_rgb32f();
-        for (x, y) in [(10, 10), (40, 10), (10, 30), (40, 30)] {
-            let (got, want) = (developed.get_pixel(x, y).0, expected.get_pixel(x, y).0);
-            for c in 0..3 {
-                assert!(
-                    (got[c] - want[c]).abs() < 0.002 * want[c].max(0.1),
-                    "({x},{y}) {got:?} should be {want:?}"
-                );
+        for (compression, tolerance) in [
+            (DngCompression::Deflate, 0.002),
+            (DngCompression::JpegXl, 0.002),
+            (DngCompression::JpegXlLossy, 0.03),
+        ] {
+            let developed = crate::decode::raw_processing::develop_raw_image(
+                &encode(compression),
+                false,
+                0.0,
+                0.0,
+                false,
+                true,
+                None,
+            )
+            .expect("the DNG develops");
+            assert_eq!(developed.camera_match, Some(camera_match));
+            let developed = developed.image.to_rgb32f();
+            for (x, y) in [(10, 10), (40, 10), (10, 30), (40, 30)] {
+                let (got, want) = (developed.get_pixel(x, y).0, expected.get_pixel(x, y).0);
+                for c in 0..3 {
+                    assert!(
+                        (got[c] - want[c]).abs() < tolerance * want[c].max(0.1),
+                        "{compression:?} ({x},{y}) {got:?} should be {want:?}"
+                    );
+                }
             }
         }
+        let bytes = encode(DngCompression::default());
 
         let source = std::path::Path::new("photo.dng");
         let stored = crate::decode::raw_processing::read_camera_match(&bytes, source);
@@ -293,7 +312,8 @@ mod tests {
                 finished,
                 ..AsShot::reference()
             };
-            let bytes = encode_scene_dng(&picture(), &shot, 0.0, None).unwrap();
+            let bytes =
+                encode_scene_dng(&picture(), &shot, 0.0, None, DngCompression::default()).unwrap();
             let path = std::path::Path::new("finished.dng");
             let (read, _) = crate::decode::raw_processing::read_as_shot(&bytes, path).unwrap();
             assert_eq!(read.finished, finished);

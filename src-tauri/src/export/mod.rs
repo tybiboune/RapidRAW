@@ -768,6 +768,7 @@ pub(crate) async fn export_images_impl(
                             &js_adjustments,
                             &settings,
                             metadata.as_ref(),
+                            export_settings.dng_compression,
                         )?;
                         drop(source_image);
                         ensure_export_not_cancelled(&cancellation_token_clone)?;
@@ -1205,6 +1206,7 @@ pub async fn run_headless_export(
         on_conflict: session.on_conflict,
         export_original: session.export_original,
         dng_content: session.dng_content,
+        dng_compression: session.dng_compression,
     };
 
     let mut custom_adjustments = None;

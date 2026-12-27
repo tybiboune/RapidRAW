@@ -1,6 +1,6 @@
 use crate::export::gain_map;
 use crate::export::settings::{ExportSettings, HdrOutput, TiffBitDepth};
-use crate::merge::dng::{DngContent, DngDescription, encode_linear_dng};
+use crate::merge::dng::{DngCompression, DngContent, DngDescription, encode_linear_dng};
 use crate::merge::raster::Raster;
 use crate::metadata::tiff_metadata::{TiffSamples, encode_tiff_with_metadata};
 use crate::metadata::{exif_processing, export_metadata};
@@ -346,7 +346,14 @@ pub fn encode_image_to_bytes(
                 .write_to(&mut cursor, image::ImageFormat::Avif)
                 .map_err(|e| e.to_string())?;
         }
-        "dng" => return encode_rendered_dng(image, color_space, tiff_metadata),
+        "dng" => {
+            return encode_rendered_dng(
+                image,
+                color_space,
+                tiff_metadata,
+                export_settings.dng_compression,
+            );
+        }
         _ => return Err(format!("Unsupported file format: {}", output_format)),
     };
     Ok(image_bytes)
@@ -359,6 +366,7 @@ pub fn encode_rendered_dng(
     image: &DynamicImage,
     color_space: OutputColorSpace,
     metadata: Option<&little_exif::metadata::Metadata>,
+    compression: DngCompression,
 ) -> Result<Vec<u8>, String> {
     let curve = color_space.curve();
     let to_working = color_space.rgb().to(WORKING).as_mat3();
@@ -392,6 +400,7 @@ pub fn encode_rendered_dng(
             metadata,
             camera_match: None,
             finished: true,
+            compression,
         },
     )
 }

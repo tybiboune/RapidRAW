@@ -34,6 +34,7 @@ dependencies = [
  "jxl",
  "jxl-encoder",
  "jxl-image-rs-integration",
+ "jxl-oxide",
  "kamadak-exif",
  "keyring-core",
  "libc",

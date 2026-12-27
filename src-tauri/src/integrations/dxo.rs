@@ -4,7 +4,8 @@
 //! program. What it does have is a window, so this drives an installed PhotoLab through Windows UI
 //! Automation (see `dxo_driver.ps1`): it opens the photo, applies a preset with the denoiser and exports a linear DNG next to
 //! the photo as `<name>_DxO.dng`. From then on the DNG is what RapiderRaw develops instead of the original
-//! raw, so the denoising is under every edit and nothing is denoised twice.
+//! raw, so the denoising is under every edit and nothing is denoised twice. PhotoLab's DNGs are large, so
+//! each is compressed again as exact JPEG XL before it is first opened (see `merge::dng_recompress`).
 //!
 //! Needs the user's own licensed PhotoLab; nothing of DxO's is copied or bypassed.
 
@@ -259,6 +260,24 @@ fn read_driver_result(output: impl std::io::Read) -> Option<Result<(), String>> 
     None
 }
 
+/// Makes PhotoLab's DNG smaller without changing a pixel. When that fails the DNG stays as PhotoLab wrote
+/// it, which is just as good to work on.
+#[cfg(target_os = "windows")]
+fn compress(dng: &Path) {
+    let started = std::time::Instant::now();
+    match crate::merge::dng_recompress::recompress_file(dng) {
+        Ok(Some((before, after))) => log::info!(
+            "Compressed '{}' as JPEG XL from {:.1} to {:.1} MB in {:.0}s",
+            dng.display(),
+            before as f64 / 1e6,
+            after as f64 / 1e6,
+            started.elapsed().as_secs_f32()
+        ),
+        Ok(None) => {}
+        Err(e) => log::warn!("The denoised DNG stays as PhotoLab wrote it: {e}"),
+    }
+}
+
 /// Denoises a photo with PhotoLab and returns the path of the DNG. It takes a minute or more: PhotoLab's
 /// window is used while it runs. PhotoLab is still closing when this returns.
 #[cfg(target_os = "windows")]
@@ -325,7 +344,11 @@ pub async fn run_dxo_denoise(path: String) -> Result<String, String> {
             .spawn()
             .map_err(|e| format!("Could not run PowerShell: {e}"))?;
         let result = driver.stdout.take().and_then(read_driver_result);
-        // PhotoLab is done with the DNG: while it is marked as being written, it does not count as a result
+        // PhotoLab is done with the DNG. It stays marked as being written until it is compressed: nothing opens
+        // it before, and it does not count as a result
+        if matches!(result, Some(Ok(()))) && looks_like_dng(&output) {
+            compress(&output);
+        }
         drop(exporting);
 
         let failure = match result {

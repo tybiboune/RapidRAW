@@ -1,4 +1,5 @@
 use crate::app::settings::AppSettings;
+use crate::merge::dng::DngCompression;
 use crate::render::color_space::OutputColorSpace;
 use crate::render::gpu::processor::RenderOutputPrecision;
 use crate::render::hdr::Headroom;
@@ -141,6 +142,8 @@ pub struct ExportSettings {
     pub export_original: Option<OriginalExportOptions>,
     #[serde(default)]
     pub dng_content: DngExportContent,
+    #[serde(default)]
+    pub dng_compression: DngCompression,
 }
 
 fn default_hdr_headroom() -> f32 {

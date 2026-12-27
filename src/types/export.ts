@@ -50,6 +50,12 @@ export enum DngContent {
   Repairs = 'repairs',
 }
 
+export enum DngCompression {
+  Deflate = 'deflate',
+  JpegXl = 'jpegXl',
+  JpegXlLossy = 'jpegXlLossy',
+}
+
 export enum ExportColorSpace {
   Srgb = 'srgb',
   DisplayP3 = 'displayP3',
@@ -95,6 +101,7 @@ export interface ExportSettings {
   jpegQuality: number;
   tiffBitDepth: TiffBitDepth;
   dngContent?: DngContent;
+  dngCompression?: DngCompression;
   colorSpace: ExportColorSpace;
   hdr: boolean;
   hdrHeadroom: number;
@@ -213,6 +220,7 @@ export interface ExportPreset {
   jpegQuality: number;
   tiffBitDepth?: TiffBitDepth;
   dngContent?: DngContent;
+  dngCompression?: DngCompression;
   colorSpace?: ExportColorSpace;
   hdr?: boolean;
   hdrHeadroom?: number;

@@ -1285,6 +1285,13 @@
     },
     "file": {
       "colorSpace": "Espace colorimétrique",
+      "dngCompression": "Compression",
+      "dngCompressionJxl": "JPEG XL sans perte",
+      "dngCompressionJxlHint": "Sans perte, environ un tiers plus léger, export plus lent. Demande un logiciel récent qui lit le DNG 1.7, comme le Lightroom actuel.",
+      "dngCompressionJxlLossy": "JPEG XL compact",
+      "dngCompressionJxlLossyHint": "Plusieurs fois plus léger, avec une perte trop faible pour se voir. Demande un logiciel récent qui lit le DNG 1.7, comme le Lightroom actuel.",
+      "dngCompressionZip": "ZIP (compatible)",
+      "dngCompressionZipHint": "Sans perte. S’ouvre dans tout logiciel qui lit les DNG linéaires.",
       "dngContent": "Contenu du DNG",
       "dngContentRendered": "Tout intégré",
       "dngContentRenderedHint": "La photo finie en DNG linéaire. Lightroom l’affiche comme ici.",

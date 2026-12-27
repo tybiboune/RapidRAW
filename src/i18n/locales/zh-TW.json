@@ -1231,6 +1231,13 @@
     },
     "file": {
       "colorSpace": "色彩空間",
+      "dngCompression": "Compression",
+      "dngCompressionJxl": "JPEG XL lossless",
+      "dngCompressionJxlHint": "Lossless, about a third smaller, slower to export. Needs recent software that reads DNG 1.7, such as the current Lightroom.",
+      "dngCompressionJxlLossy": "JPEG XL compact",
+      "dngCompressionJxlLossyHint": "Several times smaller, with a loss too small to see. Needs recent software that reads DNG 1.7, such as the current Lightroom.",
+      "dngCompressionZip": "ZIP (compatible)",
+      "dngCompressionZipHint": "Lossless. Opens in any software that reads linear DNGs.",
       "dngContent": "DNG content",
       "dngContentRendered": "Everything baked",
       "dngContentRenderedHint": "The finished photo as a linear DNG. Lightroom shows it as it looks here.",

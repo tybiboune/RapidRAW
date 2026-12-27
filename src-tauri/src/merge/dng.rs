@@ -1,4 +1,5 @@
 use crate::decode::camera_match::CameraMatch;
+use crate::merge::dng_jxl;
 use crate::merge::raster::Raster;
 use crate::metadata::tiff_metadata::tags_of_group;
 use crate::render::color_space::WORKING;
@@ -10,12 +11,14 @@ use little_exif::exif_tag_format::ExifTagFormat;
 use little_exif::ifd::ExifTagGroup;
 use little_exif::metadata::Metadata;
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
 use std::io::Write;
 
 const TILE_SIZE: usize = 256;
 const CHANNELS: usize = 3;
 const FLOATING_POINT_PREDICTOR: u16 = 3;
 const DEFLATE: u16 = 8;
+const JPEG_XL: u16 = 52546;
 const LINEAR_RAW: u16 = 34892;
 const ILLUMINANT_D65: u16 = 21;
 const RATIONAL_DENOMINATOR: i32 = 1_000_000;
@@ -51,6 +54,19 @@ pub enum DngContent {
     Repairs,
 }
 
+/// How a DNG's pixels are compressed.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum DngCompression {
+    /// Exact, and read by everything that reads linear DNGs (DNG 1.4).
+    #[default]
+    Deflate,
+    /// Exact and about a third smaller, for software that reads DNG 1.7.
+    JpegXl,
+    /// Several times smaller still, with a loss too small to see. DNG 1.7 as well.
+    JpegXlLossy,
+}
+
 pub struct DngDescription<'a> {
     pub make: &'a str,
     pub model: &'a str,
@@ -67,6 +83,7 @@ pub struct DngDescription<'a> {
     /// The photo already has its look (see `AsShot::finished`): raw developers are told to add none. Always so
     /// for `Rendered`; for `Repairs`, when the photo repaired was itself a finished one.
     pub finished: bool,
+    pub compression: DngCompression,
 }
 
 impl DngDescription<'_> {
@@ -110,6 +127,13 @@ pub fn is_export_dng(file_bytes: &[u8]) -> bool {
 pub fn is_finished_dng(file_bytes: &[u8]) -> bool {
     root_text(file_bytes, rawler::tags::DngTag::ProfileName)
         .is_some_and(|profile| profile == RENDERED_PROFILE)
+}
+
+/// What the samples of a DNG exported here are multiplied by, from its white level: the lossy ones
+/// are stored larger (see `dng_jxl::LOSSY_SCALE`).
+pub fn sample_scale(white_level: u32) -> u32 {
+    let lossy = u32::from(dng_jxl::LOSSY_SCALE);
+    if white_level >= lossy { lossy } else { 1 }
 }
 
 fn root_text(file_bytes: &[u8], tag: impl rawler::tags::TiffTag) -> Option<String> {
@@ -227,7 +251,41 @@ impl Entry {
     }
 }
 
-fn encode_tile(raster: &Raster, tile_x: usize, tile_y: usize) -> Result<Vec<u8>, String> {
+/// The tile's samples, its edge pixels repeated past the picture's own.
+fn tile_samples(raster: &Raster, tile_x: usize, tile_y: usize) -> Vec<f32> {
+    let mut samples = Vec::with_capacity(TILE_SIZE * TILE_SIZE * CHANNELS);
+    for ty in 0..TILE_SIZE {
+        let y = (tile_y * TILE_SIZE + ty).min(raster.height - 1);
+        for tx in 0..TILE_SIZE {
+            let x = (tile_x * TILE_SIZE + tx).min(raster.width - 1);
+            let pixel = raster.pixel(x, y);
+            samples.extend((0..CHANNELS).map(|c| {
+                if pixel[c].is_finite() {
+                    pixel[c].max(0.0)
+                } else {
+                    0.0
+                }
+            }));
+        }
+    }
+    samples
+}
+
+fn encode_tile(
+    raster: &Raster,
+    tile_x: usize,
+    tile_y: usize,
+    compression: DngCompression,
+) -> Result<Vec<u8>, String> {
+    let samples = tile_samples(raster, tile_x, tile_y);
+    match compression {
+        DngCompression::Deflate => deflate_tile(&samples),
+        DngCompression::JpegXl => dng_jxl::encode_exact(&samples, TILE_SIZE as u32),
+        DngCompression::JpegXlLossy => dng_jxl::encode_lossy(&samples, TILE_SIZE as u32),
+    }
+}
+
+fn deflate_tile(samples: &[f32]) -> Result<Vec<u8>, String> {
     let row_samples = TILE_SIZE * CHANNELS;
     let mut halves = vec![0u16; row_samples];
     let mut row = vec![0u8; row_samples * 2];
@@ -235,19 +293,9 @@ fn encode_tile(raster: &Raster, tile_x: usize, tile_y: usize) -> Result<Vec<u8>,
         Vec::with_capacity(row_samples * TILE_SIZE),
         Compression::new(6),
     );
-    for ty in 0..TILE_SIZE {
-        let y = (tile_y * TILE_SIZE + ty).min(raster.height - 1);
-        for tx in 0..TILE_SIZE {
-            let x = (tile_x * TILE_SIZE + tx).min(raster.width - 1);
-            let pixel = raster.pixel(x, y);
-            for c in 0..CHANNELS {
-                let value = if pixel[c].is_finite() {
-                    pixel[c].max(0.0)
-                } else {
-                    0.0
-                };
-                halves[tx * CHANNELS + c] = f16::from_f32(value).to_bits();
-            }
+    for sample_row in samples.chunks_exact(row_samples) {
+        for (half, &sample) in halves.iter_mut().zip(sample_row) {
+            *half = f16::from_f32(sample).to_bits();
         }
         for (i, half) in halves.iter().enumerate() {
             row[i] = (half >> 8) as u8;
@@ -364,7 +412,7 @@ pub fn encode_linear_dng(raster: &Raster, description: &DngDescription) -> Resul
     for tile_y in 0..tiles_down {
         let row: Vec<Vec<u8>> = (0..tiles_across)
             .into_par_iter()
-            .map(|tile_x| encode_tile(raster, tile_x, tile_y))
+            .map(|tile_x| encode_tile(raster, tile_x, tile_y, description.compression))
             .collect::<Result<_, _>>()?;
         for tile in row {
             offsets.push(out.len() as u32);
@@ -390,12 +438,18 @@ pub fn encode_linear_dng(raster: &Raster, description: &DngDescription) -> Resul
     let white_level = if rendered { RENDERED_HEADROOM } else { 1 };
     let headroom_stops = f64::from(white_level).log2();
     let baseline_exposure = f64::from(description.baseline_exposure) + headroom_stops;
+    let compression = description.compression;
+    let (method, version, scale) = match compression {
+        DngCompression::Deflate => (DEFLATE, [1, 4, 0, 0], 1),
+        DngCompression::JpegXl => (JPEG_XL, [1, 7, 0, 0], 1),
+        DngCompression::JpegXlLossy => (JPEG_XL, [1, 7, 0, 0], u32::from(dng_jxl::LOSSY_SCALE)),
+    };
     let mut entries = vec![
         Entry::longs(254, &[0]),
         Entry::longs(256, &[raster.width as u32]),
         Entry::longs(257, &[raster.height as u32]),
         Entry::shorts(258, &[16; CHANNELS]),
-        Entry::shorts(259, &[DEFLATE]),
+        Entry::shorts(259, &[method]),
         Entry::shorts(262, &[LINEAR_RAW]),
         Entry::ascii(MAKE, &make),
         Entry::ascii(MODEL, &model),
@@ -410,14 +464,13 @@ pub fn encode_linear_dng(raster: &Raster, description: &DngDescription) -> Resul
                 EXPORT_SOFTWARE
             },
         ),
-        Entry::shorts(317, &[FLOATING_POINT_PREDICTOR]),
         Entry::longs(322, &[TILE_SIZE as u32]),
         Entry::longs(323, &[TILE_SIZE as u32]),
         Entry::longs(324, &offsets),
         Entry::longs(325, &counts),
         Entry::shorts(339, &[3; CHANNELS]),
-        Entry::bytes(50706, &[1, 4, 0, 0]),
-        Entry::bytes(50707, &[1, 4, 0, 0]),
+        Entry::bytes(50706, &version),
+        Entry::bytes(50707, &version),
         Entry::ascii(
             50708,
             if merge {
@@ -426,12 +479,27 @@ pub fn encode_linear_dng(raster: &Raster, description: &DngDescription) -> Resul
                 EXPORT_SOFTWARE
             },
         ),
-        Entry::longs(50717, &[white_level; CHANNELS]),
+        Entry::longs(50717, &[white_level * scale; CHANNELS]),
         Entry::signed_rationals(50721, &color_matrix(description.content)),
         Entry::rationals(50728, &description.as_shot_neutral),
         Entry::signed_rationals(50730, &[baseline_exposure]),
         Entry::shorts(50778, &[ILLUMINANT_D65]),
     ];
+    match compression {
+        DngCompression::Deflate => {
+            entries.push(Entry::shorts(317, &[FLOATING_POINT_PREDICTOR]));
+        }
+        DngCompression::JpegXl | DngCompression::JpegXlLossy => {
+            let distance = match compression {
+                DngCompression::JpegXlLossy => dng_jxl::LOSSY_DISTANCE,
+                _ => 0.0,
+            };
+            entries.extend([
+                Entry::floats(52553, &[distance]),
+                Entry::longs(52554, &[u32::from(dng_jxl::EFFORT)]),
+            ]);
+        }
+    }
     if rendered {
         entries.extend([
             Entry::bytes(700, rendered_xmp().as_bytes()),
@@ -534,8 +602,62 @@ mod tests {
             &DynamicImage::ImageRgb32F(grey),
             OutputColorSpace::Rec2020,
             metadata,
+            DngCompression::default(),
         )
         .expect("the DNG encodes")
+    }
+
+    fn developed(bytes: &[u8]) -> Rgb32FImage {
+        crate::decode::raw_processing::develop_raw_image(bytes, false, 0.0, 0.0, false, true, None)
+            .expect("the DNG develops")
+            .image
+            .to_rgb32f()
+    }
+
+    #[test]
+    fn a_jpeg_xl_dng_opens_as_the_deflate_one_does() {
+        // black to white, in several tiles, the last ones cut by the picture's edges
+        let picture = DynamicImage::ImageRgb32F(Rgb32FImage::from_fn(600, 300, |x, y| {
+            if x < 50 {
+                return image::Rgb([y as f32 * 1e-6, 0.0, 0.0]);
+            }
+            let level = x as f32 / 599.0;
+            let texture = ((x * 7 + y * 13) % 17) as f32 / 400.0;
+            image::Rgb([level, level * 0.8 + texture, 0.1 + y as f32 / 400.0])
+        }));
+        let encode = |compression| {
+            crate::export::encode::encode_rendered_dng(
+                &picture,
+                OutputColorSpace::Srgb,
+                None,
+                compression,
+            )
+            .expect("the DNG encodes")
+        };
+        let deflate = encode(DngCompression::Deflate);
+        let reference = developed(&deflate);
+
+        let exact = encode(DngCompression::JpegXl);
+        let tags = main_tags(&exact);
+        assert_eq!(tags[&259].1, JPEG_XL.to_le_bytes().to_vec());
+        assert_eq!(tags[&50707].1, vec![1, 7, 0, 0]);
+        assert!(!tags.contains_key(&317));
+        assert!(is_finished_dng(&exact));
+        assert!(developed(&exact) == reference, "the exact DNG differs");
+
+        let lossy = encode(DngCompression::JpegXlLossy);
+        assert!(lossy.len() < exact.len());
+        let opened = developed(&lossy);
+        assert_eq!(opened.dimensions(), reference.dimensions());
+        let samples = reference.as_raw().len() as f32;
+        let error: f32 = opened
+            .as_raw()
+            .iter()
+            .zip(reference.as_raw())
+            .map(|(got, want)| (got - want).abs() / want.max(0.01))
+            .sum::<f32>()
+            / samples;
+        assert!(error < 0.03, "the lossy DNG is off by {error} on average");
     }
 
     #[test]
@@ -575,6 +697,7 @@ mod tests {
                 metadata: None,
                 camera_match: None,
                 finished: false,
+                compression: DngCompression::default(),
             },
         )
         .unwrap();
