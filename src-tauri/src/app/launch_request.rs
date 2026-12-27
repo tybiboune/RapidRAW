@@ -3,6 +3,7 @@ use crate::decode::formats::is_supported_media_file;
 use crate::export::settings::{
     ConflictAction, DngExportContent, OriginalExportOptions, TiffBitDepth,
 };
+use crate::merge::dng::DngCompression;
 use crate::render::color_space::OutputColorSpace;
 use serde::{Deserialize, Serialize};
 use std::cell::LazyCell;
@@ -39,6 +40,7 @@ pub struct HeadlessExportSession {
     pub export_original: Option<OriginalExportOptions>,
     pub on_conflict: Option<ConflictAction>,
     pub dng_content: DngExportContent,
+    pub dng_compression: DngCompression,
 }
 
 #[derive(Clone, Debug)]
@@ -101,6 +103,7 @@ pub fn parse_launch_args(args: &[String]) -> LaunchRequest {
         let mut original_keep_exposure = false;
         let mut on_conflict = None;
         let mut dng_content = DngExportContent::default();
+        let mut dng_compression = DngCompression::default();
 
         if let Some(src) = iter.next()
             && !src.starts_with('-')
@@ -199,6 +202,17 @@ pub fn parse_launch_args(args: &[String]) -> LaunchRequest {
                         ));
                     }
                 },
+                "--dng-compression" => match iter.next().map(String::as_str) {
+                    Some("zip") => dng_compression = DngCompression::Deflate,
+                    Some("jxl") => dng_compression = DngCompression::JpegXl,
+                    Some("jxl-lossy") => dng_compression = DngCompression::JpegXlLossy,
+                    value => {
+                        return LaunchRequest::InvalidHeadless(format!(
+                            "Invalid --dng-compression '{}'; expected zip, jxl or jxl-lossy.",
+                            value.unwrap_or_default()
+                        ));
+                    }
+                },
                 "--export-original" => export_original = true,
                 "--original-no-crop" => original_crop = false,
                 "--original-keep-exposure" => original_keep_exposure = true,
@@ -251,6 +265,7 @@ pub fn parse_launch_args(args: &[String]) -> LaunchRequest {
             }),
             on_conflict,
             dng_content,
+            dng_compression,
         });
     }
 

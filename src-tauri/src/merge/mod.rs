@@ -2,6 +2,8 @@ pub mod align;
 pub mod blending;
 pub mod burst;
 pub mod dng;
+pub mod dng_jxl;
+pub mod dng_recompress;
 pub mod features;
 pub mod flow;
 pub mod focus;

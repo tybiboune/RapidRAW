@@ -62,7 +62,7 @@ contributors.
   cleans it, it comes back down, and the lens blur is taken out by deconvolution, held to each pixel's neighbours so
   that strong edges get no outlines.
 - **More denoisers**: DxO PhotoLab's DeepPRIME XD driven from the app, and RawForge's three AI models, which are
-  given the photo's ISO.
+  given the photo's ISO. PhotoLab's DNGs are compressed again as lossless JPEG XL, which saves disk space.
 - Repairs run before the upscaler, and the AI tools make room on the GPU and retry smaller instead of failing.
 
 **Workflow**
@@ -72,6 +72,8 @@ contributors.
 - **The areas an adjustment affects**, shown while `Alt` is held on its slider.
 - **Nikon HE / HE\* NEFs** developed from the real raw data (through Adobe DNG Converter), with their as-shot white
   balance and baseline exposure.
+- **DNG export**, with everything baked in or with only the repairs done and the other edits in a sidecar, as ZIP,
+  lossless JPEG XL or compact JPEG XL (DNG 1.7, which the current Lightroom reads).
 - Lens blur runs at a fraction of the size on large photos, and the app **updates itself** from this fork's releases.
 
 ---

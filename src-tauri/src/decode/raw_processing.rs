@@ -309,6 +309,7 @@ pub fn develop_raw_image_matching(
 
     check_cancel()?;
     let mut raw_image: RawImage = decoder.raw_image(&source, &RawDecodeParams::default(), false)?;
+    crate::merge::dng_recompress::correct_smallest_floats(file_bytes, &mut raw_image.data);
     let is_floating_point = matches!(raw_image.data, RawImageData::Float(_));
     apply_opcodes(&mut raw_image, OpcodeStage::List1);
     linearize_samples(&mut raw_image);
@@ -331,7 +332,9 @@ pub fn develop_raw_image_matching(
         && crate::merge::dng::is_export_dng(file_bytes);
     if exported_here && let Some(camera_to_working) = camera_to_working.as_mut() {
         camera_to_working.compression = [None; 3];
-        raw_image.whitelevel.0.fill(1);
+        let white = raw_image.whitelevel.0.first().copied().unwrap_or(1);
+        let scale = crate::merge::dng::sample_scale(white);
+        raw_image.whitelevel.0.fill(scale);
     }
     let cfa_balance = camera_to_working
         .is_some()

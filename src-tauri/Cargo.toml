@@ -74,6 +74,8 @@ jxl = "0.8.0"
 zenavif = { version = "0.1.6", default-features = false }
 jxl-image-rs-integration = "0.8.0"
 jxl-encoder = "0.3.4"
+# the decoder rawler reads JPEG XL DNGs with, to check the tiles written into them
+jxl-oxide = "0.12.6"
 libc = "0.2.191"
 rgb = "0.8.53"
 imgref = "1.12.3"

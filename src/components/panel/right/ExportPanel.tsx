@@ -26,6 +26,7 @@ import {
   FileFormats,
   MAX_EXPORT_DPI,
   TiffBitDepth,
+  DngCompression,
   DngContent,
   COLOR_SPACE_FILE_FORMATS,
   DEFAULT_HDR_HEADROOM,
@@ -84,6 +85,12 @@ interface OutputFields {
 }
 
 const MAX_PAD_RATIO = 1000;
+
+const DNG_COMPRESSION_HINTS = {
+  [DngCompression.Deflate]: 'export.file.dngCompressionZipHint',
+  [DngCompression.JpegXl]: 'export.file.dngCompressionJxlHint',
+  [DngCompression.JpegXlLossy]: 'export.file.dngCompressionJxlLossyHint',
+} as const;
 
 const FILE_FORMAT_OPTIONS = FILE_FORMATS.map((format: FileFormat) => ({ label: format.name, value: format.id }));
 
@@ -150,6 +157,14 @@ export default function ExportPanel({
     ],
     [t],
   );
+  const dngCompressionOptions = useMemo(
+    () => [
+      { label: t('export.file.dngCompressionZip'), value: DngCompression.Deflate },
+      { label: t('export.file.dngCompressionJxl'), value: DngCompression.JpegXl },
+      { label: t('export.file.dngCompressionJxlLossy'), value: DngCompression.JpegXlLossy },
+    ],
+    [t],
+  );
   const tiffBitDepthOptions = useMemo(
     () => [
       { label: t('export.file.tiffBitDepth8'), value: '8' },
@@ -177,6 +192,8 @@ export default function ExportPanel({
     setTiffBitDepth,
     dngContent,
     setDngContent,
+    dngCompression,
+    setDngCompression,
     colorSpace,
     setColorSpace,
     hdr,
@@ -376,6 +393,7 @@ export default function ExportPanel({
       jpegQuality,
       tiffBitDepth,
       dngContent,
+      dngCompression,
       colorSpace,
       hdr,
       hdrHeadroom,
@@ -425,6 +443,7 @@ export default function ExportPanel({
     jpegQuality,
     tiffBitDepth,
     dngContent,
+    dngCompression,
     colorSpace,
     hdr,
     hdrHeadroom,
@@ -547,6 +566,7 @@ export default function ExportPanel({
       jpegQuality,
       tiffBitDepth,
       dngContent,
+      dngCompression,
       colorSpace,
       hdr,
       hdrHeadroom,
@@ -803,6 +823,19 @@ export default function ExportPanel({
                   />
                   <Text variant={TextVariants.small} className="mt-1">
                     {t(isDngRepairs ? 'export.file.dngContentRepairsHint' : 'export.file.dngContentRenderedHint')}
+                  </Text>
+                  <Text variant={TextVariants.label} className="mt-3 mb-1">
+                    {t('export.file.dngCompression')}
+                  </Text>
+                  <Dropdown
+                    options={dngCompressionOptions}
+                    value={dngCompression}
+                    onChange={(value) => setDngCompression(value as DngCompression)}
+                    disabled={isExporting}
+                    className="w-full"
+                  />
+                  <Text variant={TextVariants.small} className="mt-1">
+                    {t(DNG_COMPRESSION_HINTS[dngCompression])}
                   </Text>
                 </div>
               )}
