@@ -190,6 +190,20 @@ impl FaceAnalysis {
     pub fn picture<'a>(&'a self, picture: &'a DynamicImage) -> &'a DynamicImage {
         self.found_on.as_deref().unwrap_or(picture)
     }
+
+    /// Adds the faces of `other`, found on another version of the picture, not among these.
+    pub fn add_missing_faces(&mut self, other: FaceAnalysis) {
+        for (face, body) in other.faces.into_iter().zip(other.body) {
+            if self.faces.iter().any(|kept| {
+                (kept.center[0] - face.center[0]).hypot(kept.center[1] - face.center[1])
+                    < DUPLICATE_FACE_DISTANCE * face.size.max(kept.size)
+            }) {
+                continue;
+            }
+            self.body.insert(self.faces.len(), body);
+            self.faces.push(face);
+        }
+    }
 }
 
 fn inside(x: f32, y: f32, width: usize, height: usize) -> bool {
