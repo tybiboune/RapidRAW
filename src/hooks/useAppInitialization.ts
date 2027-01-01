@@ -156,6 +156,9 @@ export const useAppInitialization = ({
       setEditor: state.setEditor,
     })),
   );
+  const selectedImagePath = useEditorStore((state) => state.selectedImage?.path ?? null);
+  const isEditing = useUIStore((state) => state.activeView === 'editor');
+  const editingImagePath = isEditing ? selectedImagePath : null;
 
   const isAndroid = osPlatform === 'android';
   const defaultThumbnailSize = isAndroid ? ThumbnailSize.Small : ThumbnailSize.Medium;
@@ -419,6 +422,7 @@ export const useAppInitialization = ({
       expandedFolders: [],
       activeAlbumId: null,
       expandedAlbumGroups: [],
+      editingImagePath: null,
     };
 
     const pathChanged = prevFolderState.currentFolderPath !== currentFolderPath;
@@ -426,8 +430,9 @@ export const useAppInitialization = ({
     const albumChanged = prevFolderState.activeAlbumId !== activeAlbumId;
     const albumExpandedChanged =
       JSON.stringify(prevFolderState.expandedAlbumGroups || []) !== JSON.stringify(currentExpandedAlbums);
+    const editingChanged = (prevFolderState.editingImagePath ?? null) !== editingImagePath;
 
-    if (pathChanged || expandedChanged || albumChanged || albumExpandedChanged) {
+    if (pathChanged || expandedChanged || albumChanged || albumExpandedChanged || editingChanged) {
       handleSettingsChange({
         ...appSettings,
         lastFolderState: {
@@ -435,10 +440,19 @@ export const useAppInitialization = ({
           expandedFolders: currentExpanded,
           activeAlbumId,
           expandedAlbumGroups: currentExpandedAlbums,
+          editingImagePath,
         },
       });
     }
-  }, [currentFolderPath, expandedFolders, activeAlbumId, expandedAlbumGroups, appSettings, handleSettingsChange]);
+  }, [
+    currentFolderPath,
+    expandedFolders,
+    activeAlbumId,
+    expandedAlbumGroups,
+    editingImagePath,
+    appSettings,
+    handleSettingsChange,
+  ]);
 
   useEffect(() => {
     if (!appSettings) return;

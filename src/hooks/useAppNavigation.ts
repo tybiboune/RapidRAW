@@ -715,6 +715,12 @@ export function useAppNavigation({ refs }: AppNavigationProps) {
       } else {
         await handleSelectSubfolder(pathToSelect, false, preloadedImages, false);
       }
+
+      const editingPath = folderState?.editingImagePath;
+      const { currentFolderPath, imageList } = useLibraryStore.getState();
+      if (editingPath && currentFolderPath === pathToSelect && findImage(imageList, editingPath)) {
+        await handleImageSelect(editingPath);
+      }
     };
 
     restore().catch((err) => {
