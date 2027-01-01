@@ -637,7 +637,7 @@ pub(crate) fn face_skin_area(picture: &DynamicImage, analysis: &FaceAnalysis) ->
 
 /// Looks for the faces on the copies of the photo too, and keeps whichever of the photo and its copies
 /// shows the most face skin: a face in hard light, or half in shadow, is often found more fully, or only,
-/// on a copy. On a tie the photo itself is kept.
+/// on a copy. On a tie the photo itself is kept. The faces only the others found are added to it.
 pub(crate) fn keep_the_fullest_faces(
     models: &AiModels,
     cache_key: &str,
@@ -664,6 +664,7 @@ pub(crate) fn keep_the_fullest_faces(
     );
     let mut best = found;
     let mut best_name = "the photo as it is";
+    let mut others = Vec::new();
     watch::step("rendering the copies of the photo to find the faces in");
     for (name, copy) in copies.make() {
         watch::step(format!("looking for faces on the {name} copy"));
@@ -696,14 +697,21 @@ pub(crate) fn keep_the_fullest_faces(
                     best_area = area;
                     best_name = name;
                     analysis.found_on = Some(Arc::new(copy));
-                    best = analysis;
+                    others.push(std::mem::replace(&mut best, analysis));
+                } else {
+                    others.push(analysis);
                 }
             }
             Err(e) => log::warn!("Looking for the faces on the {name} copy failed: {e}"),
         }
     }
+    let kept = best.faces.len();
+    for other in others {
+        best.add_missing_faces(other);
+    }
     log::info!(
-        "Kept the faces found on {best_name} (the copies took {:?})",
+        "Kept the faces found on {best_name}, and {} found elsewhere only (the copies took {:?})",
+        best.faces.len() - kept,
         started.elapsed()
     );
     (best, best_name)
